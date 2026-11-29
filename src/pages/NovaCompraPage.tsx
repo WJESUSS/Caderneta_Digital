@@ -6,6 +6,7 @@ import {
   BookmarkPlus,
   Check,
   Delete,
+  ListPlus,
   Minus,
   Package,
   Pencil,
@@ -26,6 +27,7 @@ import {
 } from '../lib/businessRules';
 import {
   cadastrarProduto,
+  cadastrarProdutosEmLote,
   desativarProduto,
   editarProduto,
   registrarCompra,
@@ -40,8 +42,18 @@ import {
   filtrarProdutosPorNome,
   formatarResumoItensCompra,
   formatCentavosInput,
+  normalizarTextoBusca,
+  PRODUTOS_PRE_CONFIGURADOS,
   type ItemCompraRascunho,
 } from '../lib/produtos';
+
+interface SugestaoRascunho {
+  chave: string;
+  categoria: string;
+  selecionado: boolean;
+  nome: string;
+  valorStr: string;
+}
 
 export const NovaCompraPage: React.FC = () => {
   const { clientes, produtos, comercio, usuario, refreshOfflineQueueCount } = useAuth();
@@ -70,6 +82,12 @@ export const NovaCompraPage: React.FC = () => {
   const [erroProduto, setErroProduto] = useState<string | null>(null);
   const [msgProduto, setMsgProduto] = useState<string | null>(null);
 
+  // Produtos pré-configurados (sugestões editáveis)
+  const [sugestoesAbertas, setSugestoesAbertas] = useState(false);
+  const [sugestoesRascunho, setSugestoesRascunho] = useState<SugestaoRascunho[]>([]);
+  const [salvandoLote, setSalvandoLote] = useState(false);
+  const [salvandoChaveUnica, setSalvandoChaveUnica] = useState<string | null>(null);
+
   // Valor manual no teclado numérico (valor avulso)
   const [centavosDigits, setCentavosDigits] = useState('');
   const [itens, setItens] = useState('');
@@ -97,6 +115,11 @@ export const NovaCompraPage: React.FC = () => {
   const produtosAtivosCatalogo = useMemo(
     () => produtos.filter((p) => p.ativo),
     [produtos]
+  );
+
+  const nomesCatalogoNormalizados = useMemo(
+    () => new Set(produtosAtivosCatalogo.map((p) => normalizarTextoBusca(p.nome))),
+    [produtosAtivosCatalogo]
   );
 
   const produtosFiltrados = useMemo(
@@ -221,6 +244,7 @@ export const NovaCompraPage: React.FC = () => {
   const abrirNovoProduto = () => {
     setErroProduto(null);
     setMsgProduto(null);
+    setSugestoesAbertas(false);
     setProdutoEditandoId(null);
     setCatNome(buscaProduto.trim());
     setCatValorStr('');
@@ -230,10 +254,130 @@ export const NovaCompraPage: React.FC = () => {
   const abrirEditarProduto = (produto: Produto) => {
     setErroProduto(null);
     setMsgProduto(null);
+    setSugestoesAbertas(false);
     setProdutoEditandoId(produto.id);
     setCatNome(produto.nome);
     setCatValorStr(formatCentavosInput(produto.valorCentavos));
     setFormProdutoAberto(true);
+  };
+
+  const abrirSugestoes = () => {
+    setErroProduto(null);
+    setMsgProduto(null);
+    setFormProdutoAberto(false);
+    setProdutoEditandoId(null);
+    setSugestoesRascunho(
+      PRODUTOS_PRE_CONFIGURADOS.map((p) => ({
+        chave: p.chave,
+        categoria: p.categoria,
+        selecionado: false,
+        nome: p.nome,
+        valorStr: formatCentavosInput(p.valorCentavosSugerido),
+      }))
+    );
+    setSugestoesAbertas(true);
+  };
+
+  const atualizarSugestao = (
+    chave: string,
+    patch: Partial<Pick<SugestaoRascunho, 'selecionado' | 'nome' | 'valorStr'>>
+  ) => {
+    setSugestoesRascunho((prev) =>
+      prev.map((item) => (item.chave === chave ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleToggleTodasSugestoes = () => {
+    const todasSelecionadas =
+      sugestoesRascunho.length > 0 && sugestoesRascunho.every((item) => item.selecionado);
+    setSugestoesRascunho((prev) =>
+      prev.map((item) => ({ ...item, selecionado: !todasSelecionadas }))
+    );
+  };
+
+  const handleAdicionarSugestaoUnica = async (item: SugestaoRascunho) => {
+    if (!comercio || !usuario) return;
+    setErroProduto(null);
+    setMsgProduto(null);
+
+    const nomeLimpo = item.nome.trim();
+    const valor = parseBRLToCentavos(item.valorStr);
+    if (nomeLimpo.length < 2) {
+      setErroProduto('Informe o nome do produto (pelo menos 2 letras).');
+      return;
+    }
+    if (valor <= 0) {
+      setErroProduto(`Informe um valor maior que R$ 0,00 para "${nomeLimpo}".`);
+      return;
+    }
+
+    setSalvandoChaveUnica(item.chave);
+    try {
+      const novoId = await cadastrarProduto({
+        comercioId: comercio.id,
+        nome: nomeLimpo,
+        valorCentavos: valor,
+        uid: usuario.uid,
+      });
+      atualizarSugestao(item.chave, { selecionado: false });
+      setItemProdutoId(novoId);
+      setItemNome(nomeLimpo);
+      setItemValorStr(formatCentavosInput(valor));
+      setItemQtd(1);
+      setMsgProduto(`Produto "${nomeLimpo}" adicionado ao catálogo e selecionado.`);
+    } catch (err) {
+      setErroProduto(err instanceof Error ? err.message : 'Não foi possível salvar o produto.');
+    } finally {
+      setSalvandoChaveUnica(null);
+    }
+  };
+
+  const handleSalvarSugestoesLote = async () => {
+    if (!comercio || !usuario) return;
+    setErroProduto(null);
+    setMsgProduto(null);
+
+    const escolhidos = sugestoesRascunho.filter((item) => item.selecionado);
+    if (escolhidos.length === 0) {
+      setErroProduto('Selecione pelo menos um produto pré-configurado para adicionar.');
+      return;
+    }
+
+    const itensValidos: { nome: string; valorCentavos: number }[] = [];
+    for (const item of escolhidos) {
+      const nomeLimpo = item.nome.trim();
+      const valor = parseBRLToCentavos(item.valorStr);
+      if (nomeLimpo.length < 2) {
+        setErroProduto('Todos os produtos selecionados precisam ter nome com pelo menos 2 letras.');
+        return;
+      }
+      if (valor <= 0) {
+        setErroProduto(`Informe um valor maior que R$ 0,00 para "${nomeLimpo}".`);
+        return;
+      }
+      itensValidos.push({ nome: nomeLimpo, valorCentavos: valor });
+    }
+
+    setSalvandoLote(true);
+    try {
+      const { adicionados: qtd } = await cadastrarProdutosEmLote({
+        comercioId: comercio.id,
+        itens: itensValidos,
+        uid: usuario.uid,
+      });
+      setSugestoesAbertas(false);
+      setMsgProduto(
+        qtd === 1
+          ? '1 produto pré-configurado adicionado ao catálogo.'
+          : `${qtd} produtos pré-configurados adicionados ao catálogo.`
+      );
+    } catch (err) {
+      setErroProduto(
+        err instanceof Error ? err.message : 'Não foi possível adicionar os produtos selecionados.'
+      );
+    } finally {
+      setSalvandoLote(false);
+    }
   };
 
   const handleSalvarCatalogo = async (e: React.FormEvent) => {
@@ -639,24 +783,192 @@ export const NovaCompraPage: React.FC = () => {
                     · {produtosAtivosCatalogo.length}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={formProdutoAberto ? () => setFormProdutoAberto(false) : abrirNovoProduto}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D4D4CE] bg-[#FAFAF8] px-3.5 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-100 whitespace-nowrap shrink-0"
-                >
-                  {formProdutoAberto ? (
-                    <>
-                      <X className="h-4 w-4" />
-                      <span>Fechar</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="h-4 w-4 text-teal-700" />
-                      <span>Novo produto</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => (sugestoesAbertas ? setSugestoesAbertas(false) : abrirSugestoes())}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D4D4CE] bg-[#FAFAF8] px-3.5 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {sugestoesAbertas ? (
+                      <>
+                        <X className="h-4 w-4" />
+                        <span>Fechar</span>
+                      </>
+                    ) : (
+                      <>
+                        <ListPlus className="h-4 w-4 text-teal-700" />
+                        <span>Sugestões prontas</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={formProdutoAberto ? () => setFormProdutoAberto(false) : abrirNovoProduto}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D4D4CE] bg-[#FAFAF8] px-3.5 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {formProdutoAberto ? (
+                      <>
+                        <X className="h-4 w-4" />
+                        <span>Fechar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-4 w-4 text-teal-700" />
+                        <span>Novo produto</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
+
+              {/* Painel de produtos pré-configurados (nome e valor editáveis) */}
+              {sugestoesAbertas && (
+                <div className="rounded-xl border border-[#D4D4CE] bg-[#FAFAF8] p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-[#14211E]">
+                        Produtos pré-configurados
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        Ajuste o nome e o valor (R$) e adicione um por vez ou vários juntos.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleTodasSugestoes}
+                      className="min-h-[38px] rounded-lg px-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 whitespace-nowrap shrink-0"
+                    >
+                      {sugestoesRascunho.length > 0 &&
+                      sugestoesRascunho.every((item) => item.selecionado)
+                        ? 'Desmarcar todos'
+                        : 'Selecionar todos'}
+                    </button>
+                  </div>
+
+                  <ul className="max-h-80 overflow-y-auto space-y-2.5 pr-0.5">
+                    {sugestoesRascunho.map((item) => {
+                      const jaNoCatalogo = nomesCatalogoNormalizados.has(
+                        normalizarTextoBusca(item.nome)
+                      );
+                      const salvandoEste = salvandoChaveUnica === item.chave;
+                      return (
+                        <li
+                          key={item.chave}
+                          className={`rounded-xl border p-3 space-y-2 transition-colors ${
+                            item.selecionado
+                              ? 'border-teal-700/60 bg-teal-50/40'
+                              : 'border-[#E4E4DF] bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-2.5 cursor-pointer min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={item.selecionado}
+                                onChange={(e) =>
+                                  atualizarSugestao(item.chave, { selecionado: e.target.checked })
+                                }
+                                className="h-5 w-5 rounded border-[#D4D4CE] accent-teal-700 shrink-0"
+                              />
+                              <span className="text-xs font-medium text-slate-500 truncate">
+                                {item.categoria}
+                                {jaNoCatalogo && (
+                                  <span className="text-teal-800"> · Já no catálogo</span>
+                                )}
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={salvandoEste || salvandoLote}
+                              onClick={() => void handleAdicionarSugestaoUnica(item)}
+                              className="min-h-[38px] rounded-lg border border-[#D4D4CE] bg-white px-3 text-xs font-semibold text-[#14211E] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                            >
+                              {salvandoEste ? 'Adicionando...' : 'Adicionar'}
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                            <div className="sm:col-span-7">
+                              <label
+                                htmlFor={`sug-nome-${item.chave}`}
+                                className="sr-only"
+                              >
+                                Nome do produto
+                              </label>
+                              <input
+                                id={`sug-nome-${item.chave}`}
+                                type="text"
+                                maxLength={100}
+                                value={item.nome}
+                                onChange={(e) =>
+                                  atualizarSugestao(item.chave, {
+                                    nome: e.target.value,
+                                    selecionado: true,
+                                  })
+                                }
+                                placeholder="Nome do produto"
+                                className="min-h-[44px] w-full rounded-xl border border-[#D4D4CE] bg-white px-3 text-sm font-medium text-[#14211E] focus:border-teal-700 focus:outline-none"
+                              />
+                            </div>
+                            <div className="sm:col-span-5">
+                              <label
+                                htmlFor={`sug-valor-${item.chave}`}
+                                className="sr-only"
+                              >
+                                Valor em reais
+                              </label>
+                              <input
+                                id={`sug-valor-${item.chave}`}
+                                type="text"
+                                inputMode="decimal"
+                                value={item.valorStr}
+                                onChange={(e) =>
+                                  atualizarSugestao(item.chave, {
+                                    valorStr: e.target.value,
+                                    selecionado: true,
+                                  })
+                                }
+                                placeholder="0,00"
+                                className="min-h-[44px] w-full rounded-xl border border-[#D4D4CE] bg-white px-3 font-mono-nums text-sm font-semibold text-[#14211E] focus:border-teal-700 focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="font-mono-nums text-xs text-slate-600">
+                      {sugestoesRascunho.filter((i) => i.selecionado).length} selecionado(s)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSugestoesAbertas(false)}
+                        className="min-h-[44px] rounded-xl border border-[#D4D4CE] bg-white px-4 text-sm font-semibold text-[#14211E] hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          salvandoLote ||
+                          sugestoesRascunho.every((item) => !item.selecionado)
+                        }
+                        onClick={() => void handleSalvarSugestoesLote()}
+                        className="min-h-[44px] rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {salvandoLote
+                          ? 'Salvando...'
+                          : `Adicionar ${
+                              sugestoesRascunho.filter((i) => i.selecionado).length || ''
+                            } selecionado(s)`.trim()}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Formulário inline rápido de cadastro/edição no catálogo */}
               {formProdutoAberto && (
@@ -747,19 +1059,29 @@ export const NovaCompraPage: React.FC = () => {
 
               {/* Lista de produtos */}
               {produtosAtivosCatalogo.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#D4D4CE] bg-[#FAFAF8] p-5 text-center space-y-2">
+                <div className="rounded-xl border border-dashed border-[#D4D4CE] bg-[#FAFAF8] p-5 text-center space-y-3">
                   <p className="text-sm text-slate-600">
-                    Nenhum produto cadastrado ainda. Cadastre seus itens mais vendidos para preencher o valor com um toque.
+                    Nenhum produto cadastrado ainda. Cadastre seus itens mais vendidos ou comece com a lista pré-configurada.
                   </p>
-                  {!formProdutoAberto && (
-                    <button
-                      type="button"
-                      onClick={abrirNovoProduto}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>Cadastrar primeiro produto</span>
-                    </button>
+                  {!formProdutoAberto && !sugestoesAbertas && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={abrirSugestoes}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+                      >
+                        <ListPlus className="h-4 w-4" />
+                        <span>Usar produtos pré-configurados</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={abrirNovoProduto}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D4D4CE] bg-white px-4 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Plus className="h-4 w-4 text-teal-700" />
+                        <span>Cadastrar primeiro produto</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               ) : produtosFiltrados.length === 0 ? (

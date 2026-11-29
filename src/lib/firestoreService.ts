@@ -488,6 +488,59 @@ export async function desativarProduto(params: {
   }
 }
 
+export async function cadastrarProdutosEmLote(params: {
+  comercioId: string;
+  itens: ReadonlyArray<{ nome: string; valorCentavos: number }>;
+  uid: string;
+}): Promise<{ adicionados: number }> {
+  const validos = params.itens
+    .map((item) => ({
+      nome: item.nome.trim(),
+      valorCentavos: Math.round(item.valorCentavos),
+    }))
+    .filter(
+      (item) =>
+        item.nome.length >= 2 &&
+        item.nome.length <= 100 &&
+        Number.isInteger(item.valorCentavos) &&
+        item.valorCentavos > 0 &&
+        item.valorCentavos <= 100_000_000
+    );
+
+  if (validos.length === 0) {
+    throw new Error('Selecione pelo menos um produto com nome e valor válidos.');
+  }
+
+  const batch = writeBatch(db);
+  for (const item of validos) {
+    const produtoId = makeDocId('prd');
+    batch.set(doc(db, 'produtos', produtoId), {
+      comercioId: params.comercioId,
+      nome: item.nome,
+      valorCentavos: item.valorCentavos,
+      ativo: true,
+      criadoPor: params.uid,
+      criadoEm: serverTimestamp(),
+      atualizadoEm: serverTimestamp(),
+    });
+  }
+
+  batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+    comercioId: params.comercioId,
+    quem: params.uid,
+    acao: 'produtos_lote_cadastrados',
+    detalhes: `${validos.length} produto(s) pré-configurado(s) adicionado(s) ao catálogo.`,
+    quando: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { adicionados: validos.length };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'produtos');
+  }
+}
+
 export function observarLancamentosCliente(
   comercioId: string,
   clienteId: string,

@@ -6,6 +6,7 @@ import {
   filtrarProdutosPorNome,
   formatarResumoItensCompra,
   formatCentavosInput,
+  PRODUTOS_PRE_CONFIGURADOS,
 } from './produtos';
 
 const makeProduto = (id: string, nome: string, valorCentavos: number, ativo = true): Produto => ({
@@ -67,5 +68,16 @@ describe('Produtos e cálculo de compra (src/lib/produtos.ts)', () => {
   it('formata centavos para input monetário', () => {
     expect(formatCentavosInput(1450)).toBe('14,50');
     expect(formatCentavosInput(0)).toBe('');
+  });
+
+  it('fornece lista válida de produtos pré-configurados com chaves únicas', () => {
+    expect(PRODUTOS_PRE_CONFIGURADOS.length).toBeGreaterThanOrEqual(10);
+    const chaves = new Set(PRODUTOS_PRE_CONFIGURADOS.map((p) => p.chave));
+    expect(chaves.size).toBe(PRODUTOS_PRE_CONFIGURADOS.length);
+    for (const p of PRODUTOS_PRE_CONFIGURADOS) {
+      expect(p.nome.trim().length).toBeGreaterThanOrEqual(2);
+      expect(Number.isInteger(p.valorCentavosSugerido)).toBe(true);
+      expect(p.valorCentavosSugerido).toBeGreaterThan(0);
+    }
   });
 });

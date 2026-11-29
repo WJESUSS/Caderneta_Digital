@@ -8,6 +8,30 @@ export interface ItemCompraRascunho {
   quantidade: number;
 }
 
+export interface ProdutoPreConfigurado {
+  chave: string;
+  nome: string;
+  valorCentavosSugerido: number;
+  categoria: string;
+}
+
+export const PRODUTOS_PRE_CONFIGURADOS: ProdutoPreConfigurado[] = [
+  { chave: 'arroz_5kg', nome: 'Arroz 5kg', valorCentavosSugerido: 2890, categoria: 'Mercearia' },
+  { chave: 'feijao_1kg', nome: 'Feijão Carioca 1kg', valorCentavosSugerido: 850, categoria: 'Mercearia' },
+  { chave: 'acucar_1kg', nome: 'Açúcar Cristal 1kg', valorCentavosSugerido: 490, categoria: 'Mercearia' },
+  { chave: 'cafe_250g', nome: 'Café 250g', valorCentavosSugerido: 1450, categoria: 'Mercearia' },
+  { chave: 'oleo_900ml', nome: 'Óleo de Soja 900ml', valorCentavosSugerido: 790, categoria: 'Mercearia' },
+  { chave: 'macarrao_500g', nome: 'Macarrão 500g', valorCentavosSugerido: 420, categoria: 'Mercearia' },
+  { chave: 'farinha_1kg', nome: 'Farinha de Mandioca 1kg', valorCentavosSugerido: 750, categoria: 'Mercearia' },
+  { chave: 'pao_frances', nome: 'Pão Francês (un.)', valorCentavosSugerido: 80, categoria: 'Padaria' },
+  { chave: 'leite_1l', nome: 'Leite Integral 1L', valorCentavosSugerido: 580, categoria: 'Laticínios' },
+  { chave: 'manteiga_200g', nome: 'Manteiga 200g', valorCentavosSugerido: 990, categoria: 'Laticínios' },
+  { chave: 'ovos_duzia', nome: 'Ovos (dúzia)', valorCentavosSugerido: 1200, categoria: 'Frios e Ovos' },
+  { chave: 'agua_15l', nome: 'Água Mineral 1,5L', valorCentavosSugerido: 350, categoria: 'Bebidas' },
+  { chave: 'refri_2l', nome: 'Refrigerante 2L', valorCentavosSugerido: 950, categoria: 'Bebidas' },
+  { chave: 'sabao_po_800g', nome: 'Sabão em Pó 800g', valorCentavosSugerido: 1190, categoria: 'Limpeza' },
+];
+
 export function normalizarTextoBusca(texto: string): string {
   return texto
     .normalize('NFD')
