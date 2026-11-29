@@ -127,3 +127,36 @@ export function formatCentavosInput(centavos: number): string {
   if (!Number.isFinite(centavos) || centavos <= 0) return '';
   return (Math.round(centavos) / 100).toFixed(2).replace('.', ',');
 }
+
+export interface ItemComprovante {
+  nome: string;
+  quantidade: number;
+  valorUnitarioCentavos?: number;
+  subtotalCentavos?: number;
+}
+
+export function parsearItensTexto(itens?: string): ItemComprovante[] {
+  if (!itens) return [];
+  const bruto = itens.trim();
+  if (!bruto) return [];
+
+  const partes = bruto
+    .split(/\r?\n|;\s*|,\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  return partes.map((parte) => {
+    const match = parte.match(/^(\d+)\s*[x×]\s+(.+)$/i);
+    if (match) {
+      const qtd = Math.max(1, Math.min(999, Number.parseInt(match[1], 10) || 1));
+      return {
+        nome: match[2].trim(),
+        quantidade: qtd,
+      };
+    }
+    return {
+      nome: parte,
+      quantidade: 1,
+    };
+  });
+}

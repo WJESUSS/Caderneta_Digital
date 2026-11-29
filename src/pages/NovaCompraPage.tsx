@@ -45,6 +45,7 @@ import {
   normalizarTextoBusca,
   PRODUTOS_PRE_CONFIGURADOS,
   type ItemCompraRascunho,
+  type ItemComprovante,
 } from '../lib/produtos';
 
 interface SugestaoRascunho {
@@ -503,6 +504,40 @@ export const NovaCompraPage: React.FC = () => {
     const idempotencyKey = generateIdempotencyKey('cmp');
     const agora = new Date();
     const itensLimpos = (itens.trim() || resumoAutomaticoItens).slice(0, 240);
+    const itensDetalhadosComprovante: ItemComprovante[] | undefined =
+      !itensEditadoManualmente && itensCombinadosParaResumo.length > 0
+        ? [
+            ...itensCombinadosParaResumo.map((item, idx) => {
+              const usarTecladoComoSubtotal =
+                itensCombinadosParaResumo.length === 1 &&
+                idx === 0 &&
+                item.valorUnitarioCentavos <= 0 &&
+                valorTecladoCentavos > 0 &&
+                item.quantidade === 1;
+              const unitario = usarTecladoComoSubtotal
+                ? valorTecladoCentavos
+                : item.valorUnitarioCentavos;
+              return {
+                nome: item.nome,
+                quantidade: item.quantidade,
+                valorUnitarioCentavos: unitario > 0 ? unitario : undefined,
+                subtotalCentavos:
+                  unitario > 0 ? calcularSubtotalItem(unitario, item.quantidade) : undefined,
+              };
+            }),
+            ...(valorTecladoCentavos > 0 &&
+            itensCombinadosParaResumo.some((item) => item.valorUnitarioCentavos > 0)
+              ? [
+                  {
+                    nome: 'Valor avulso',
+                    quantidade: 1,
+                    valorUnitarioCentavos: valorTecladoCentavos,
+                    subtotalCentavos: valorTecladoCentavos,
+                  },
+                ]
+              : []),
+          ]
+        : undefined;
 
     try {
       if (!isOnline) {
@@ -531,6 +566,7 @@ export const NovaCompraPage: React.FC = () => {
           forma: 'fiado',
           formaLabel: 'Fiado',
           itens: itensLimpos || undefined,
+          itensDetalhados: itensDetalhadosComprovante,
           dataHora: agora,
           lancamentoId: idempotencyKey,
           registradoPorNome: usuario.nome,
@@ -564,6 +600,7 @@ export const NovaCompraPage: React.FC = () => {
         forma: 'fiado',
         formaLabel: 'Fiado',
         itens: itensLimpos || undefined,
+        itensDetalhados: itensDetalhadosComprovante,
         dataHora: agora,
         lancamentoId: res.lancamentoId,
         numero: res.numero,
@@ -600,6 +637,7 @@ export const NovaCompraPage: React.FC = () => {
           forma: 'fiado',
           formaLabel: 'Fiado',
           itens: itensLimpos || undefined,
+          itensDetalhados: itensDetalhadosComprovante,
           dataHora: agora,
           lancamentoId: idempotencyKey,
           registradoPorNome: usuario.nome,

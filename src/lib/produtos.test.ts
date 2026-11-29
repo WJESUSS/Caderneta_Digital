@@ -6,6 +6,7 @@ import {
   filtrarProdutosPorNome,
   formatarResumoItensCompra,
   formatCentavosInput,
+  parsearItensTexto,
   PRODUTOS_PRE_CONFIGURADOS,
 } from './produtos';
 
@@ -68,6 +69,19 @@ describe('Produtos e cálculo de compra (src/lib/produtos.ts)', () => {
   it('formata centavos para input monetário', () => {
     expect(formatCentavosInput(1450)).toBe('14,50');
     expect(formatCentavosInput(0)).toBe('');
+  });
+
+  it('separa itens de texto em lista organizada preservando medidas com vírgula', () => {
+    expect(parsearItensTexto('2x Café 250g, Água Mineral 1,5L, Pão Francês (un.)')).toEqual([
+      { nome: 'Café 250g', quantidade: 2 },
+      { nome: 'Água Mineral 1,5L', quantidade: 1 },
+      { nome: 'Pão Francês (un.)', quantidade: 1 },
+    ]);
+    expect(parsearItensTexto('3× Leite Integral 1L\n2x Ovos')).toEqual([
+      { nome: 'Leite Integral 1L', quantidade: 3 },
+      { nome: 'Ovos', quantidade: 2 },
+    ]);
+    expect(parsearItensTexto('')).toEqual([]);
   });
 
   it('fornece lista válida de produtos pré-configurados com chaves únicas', () => {

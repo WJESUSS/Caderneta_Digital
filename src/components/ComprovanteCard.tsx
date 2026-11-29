@@ -7,6 +7,7 @@ import {
   obterNumeroLancamentoExibicao,
   type FormaPagamento,
 } from '../lib/businessRules';
+import { parsearItensTexto, type ItemComprovante } from '../lib/produtos';
 
 export interface ComprovanteDados {
   tipo: 'compra' | 'pagamento' | 'estorno';
@@ -20,6 +21,7 @@ export interface ComprovanteDados {
   forma?: FormaPagamento;
   formaLabel: string;
   itens?: string;
+  itensDetalhados?: ItemComprovante[];
   justificativa?: string;
   dataHora: Date;
   lancamentoId: string;
@@ -83,6 +85,36 @@ export const ComprovanteCard: React.FC<ComprovanteCardProps> = ({ dados, acoesEx
         : `Saldo restante: ${formatCentavos(dados.novoSaldo)}`
       : null;
 
+  const itensLista: ItemComprovante[] =
+    dados.itensDetalhados && dados.itensDetalhados.length > 0
+      ? dados.itensDetalhados
+      : parsearItensTexto(dados.itens);
+
+  const linhasItensTexto =
+    itensLista.length > 0
+      ? [
+          'Itens:',
+          ...itensLista.map((item) => {
+            const prefixo = `${item.quantidade}x ${item.nome}`;
+            return typeof item.subtotalCentavos === 'number' && item.subtotalCentavos > 0
+              ? `  ${prefixo} — ${formatCentavos(item.subtotalCentavos)}`
+              : `  ${prefixo}`;
+          }),
+        ]
+      : [];
+
+  const blocoItensWhats =
+    itensLista.length > 0
+      ? `\n• Itens:\n${itensLista
+          .map((item) => {
+            const prefixo = `  - ${item.quantidade}x ${item.nome}`;
+            return typeof item.subtotalCentavos === 'number' && item.subtotalCentavos > 0
+              ? `${prefixo} (${formatCentavos(item.subtotalCentavos)})`
+              : prefixo;
+          })
+          .join('\n')}`
+      : '';
+
   const textoComprovante = [
     comercioNomeLimpo,
     cabecalhoTexto,
@@ -93,7 +125,7 @@ export const ComprovanteCard: React.FC<ComprovanteCardProps> = ({ dados, acoesEx
     `Registrado por: ${registradoPorFormatado}`,
     `Forma: ${dados.formaLabel}`,
     ...(isPixManual ? ['Pix conferido pelo comércio (sem confirmação do banco)'] : []),
-    ...(dados.itens ? [`Itens: ${dados.itens}`] : []),
+    ...linhasItensTexto,
     ...(dados.justificativa ? [`Motivo: ${dados.justificativa}`] : []),
     '--------------------------------',
     `Saldo anterior: ${formatCentavos(dados.saldoAnterior)}`,
@@ -109,7 +141,7 @@ export const ComprovanteCard: React.FC<ComprovanteCardProps> = ({ dados, acoesEx
     dados.tipo === 'compra'
       ? `Olá, ${primeiroNome}! Segue o comprovante da sua compra em ${comercioNomeLimpo}:\n• Lançamento: ${numeroExibicao}\n• Valor da compra: ${formatCentavos(
           dados.valor
-        )}${dados.itens ? `\n• Itens: ${dados.itens}` : ''}\n• Saldo anterior: ${formatCentavos(
+        )}${blocoItensWhats}\n• Saldo anterior: ${formatCentavos(
           dados.saldoAnterior
         )}\n• Novo saldo: ${formatCentavos(
           dados.novoSaldo
@@ -196,16 +228,54 @@ export const ComprovanteCard: React.FC<ComprovanteCardProps> = ({ dados, acoesEx
               </p>
             )}
           </div>
-          {dados.itens && (
-            <div className="flex justify-between gap-4">
-              <dt className="text-slate-600">Itens</dt>
-              <dd className="text-[#14211E] text-right max-w-[65%]">{dados.itens}</dd>
-            </div>
-          )}
           {dados.justificativa && (
             <div className="flex justify-between gap-4">
               <dt className="text-slate-600">Motivo</dt>
               <dd className="text-[#14211E] text-right max-w-[65%]">{dados.justificativa}</dd>
+            </div>
+          )}
+
+          {itensLista.length > 0 && (
+            <div className="border-t border-dashed border-[#D4D4CE] pt-3 mt-3">
+              <div className="flex items-baseline justify-between gap-2 pb-1.5">
+                <dt className="text-xs font-semibold tracking-wide text-slate-500">
+                  Produtos da compra
+                </dt>
+                <dd className="font-mono-nums text-xs text-slate-500">
+                  {itensLista.length} {itensLista.length === 1 ? 'item' : 'itens'}
+                </dd>
+              </div>
+              <ul className="divide-y divide-[#ECECE7]">
+                {itensLista.map((item, idx) => (
+                  <li
+                    key={`${item.nome}-${idx}`}
+                    className="flex items-start justify-between gap-3 py-2.5"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="font-mono-nums text-sm font-semibold text-teal-800 w-8 shrink-0 pt-px">
+                        {item.quantidade}×
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm sm:text-[15px] font-medium text-[#14211E] leading-snug break-words">
+                          {item.nome}
+                        </p>
+                        {typeof item.valorUnitarioCentavos === 'number' &&
+                          item.valorUnitarioCentavos > 0 &&
+                          item.quantidade > 1 && (
+                            <p className="font-mono-nums text-xs text-slate-500 mt-0.5">
+                              {formatCentavos(item.valorUnitarioCentavos)} cada
+                            </p>
+                          )}
+                      </div>
+                    </div>
+                    {typeof item.subtotalCentavos === 'number' && item.subtotalCentavos > 0 && (
+                      <span className="font-mono-nums text-sm font-semibold text-[#14211E] shrink-0 pt-px">
+                        {formatCentavos(item.subtotalCentavos)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
