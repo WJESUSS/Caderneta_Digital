@@ -113,6 +113,17 @@ export interface LinkConsulta {
   criadoEm: Date;
 }
 
+export interface Produto {
+  id: string;
+  comercioId: string;
+  nome: string;
+  valorCentavos: number;
+  ativo: boolean;
+  criadoPor: string;
+  criadoEm: Date;
+  atualizadoEm: Date;
+}
+
 export interface LancamentoResumoPublico {
   id: string;
   numero?: string;

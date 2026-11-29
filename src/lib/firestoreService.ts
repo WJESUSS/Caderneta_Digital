@@ -40,6 +40,7 @@ import {
   type Lancamento,
   type LancamentoCalcInput,
   type LinkConsulta,
+  type Produto,
   type ResumoPublicoCliente,
   type SolicitacaoTitular,
   type TipoSolicitacaoTitular,
@@ -345,6 +346,145 @@ async function verificarLimitePlanoComercio(
       uso.clientesAtivos,
       uso.limite ?? 0
     );
+  }
+}
+
+export function observarProdutos(
+  comercioId: string,
+  onData: (produtos: Produto[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'produtos'), where('comercioId', '==', comercioId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: Produto[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            comercioId: String(d.comercioId),
+            nome: String(d.nome ?? ''),
+            valorCentavos: Number(d.valorCentavos ?? 0),
+            ativo: Boolean(d.ativo ?? true),
+            criadoPor: String(d.criadoPor ?? ''),
+            criadoEm: toDate(d.criadoEm),
+            atualizadoEm: toDate(d.atualizadoEm),
+          };
+        })
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+      onData(list);
+    },
+    (err) => {
+      console.warn('Aviso ao ler catálogo de produtos:', err);
+      onData([]);
+    }
+  );
+}
+
+export async function cadastrarProduto(params: {
+  comercioId: string;
+  nome: string;
+  valorCentavos: number;
+  uid: string;
+}): Promise<string> {
+  const nomeLimpo = params.nome.trim();
+  const valor = Math.round(params.valorCentavos);
+  if (nomeLimpo.length < 2 || nomeLimpo.length > 100) {
+    throw new Error('Informe o nome do produto (entre 2 e 100 caracteres).');
+  }
+  if (!Number.isInteger(valor) || valor <= 0 || valor > 100_000_000) {
+    throw new Error('Informe um valor válido maior que R$ 0,00 para o produto.');
+  }
+
+  const produtoId = makeDocId('prd');
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'produtos', produtoId), {
+    comercioId: params.comercioId,
+    nome: nomeLimpo,
+    valorCentavos: valor,
+    ativo: true,
+    criadoPor: params.uid,
+    criadoEm: serverTimestamp(),
+    atualizadoEm: serverTimestamp(),
+  });
+  batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+    comercioId: params.comercioId,
+    quem: params.uid,
+    acao: 'produto_cadastrado',
+    detalhes: `Produto "${nomeLimpo}" (${formatCentavos(valor)}) cadastrado.`,
+    quando: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return produtoId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `produtos/${produtoId}`);
+  }
+}
+
+export async function editarProduto(params: {
+  produtoId: string;
+  comercioId: string;
+  nome: string;
+  valorCentavos: number;
+  ativo?: boolean;
+  uid: string;
+}): Promise<void> {
+  const nomeLimpo = params.nome.trim();
+  const valor = Math.round(params.valorCentavos);
+  if (nomeLimpo.length < 2 || nomeLimpo.length > 100) {
+    throw new Error('Informe o nome do produto (entre 2 e 100 caracteres).');
+  }
+  if (!Number.isInteger(valor) || valor <= 0 || valor > 100_000_000) {
+    throw new Error('Informe um valor válido maior que R$ 0,00 para o produto.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'produtos', params.produtoId), {
+    nome: nomeLimpo,
+    valorCentavos: valor,
+    ativo: params.ativo ?? true,
+    atualizadoEm: serverTimestamp(),
+  });
+  batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+    comercioId: params.comercioId,
+    quem: params.uid,
+    acao: 'produto_editado',
+    detalhes: `Produto "${nomeLimpo}" atualizado para ${formatCentavos(valor)}.`,
+    quando: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `produtos/${params.produtoId}`);
+  }
+}
+
+export async function desativarProduto(params: {
+  produtoId: string;
+  comercioId: string;
+  nome: string;
+  uid: string;
+}): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'produtos', params.produtoId), {
+    ativo: false,
+    atualizadoEm: serverTimestamp(),
+  });
+  batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+    comercioId: params.comercioId,
+    quem: params.uid,
+    acao: 'produto_removido',
+    detalhes: `Produto "${params.nome.trim()}" removido do catálogo.`,
+    quando: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `produtos/${params.produtoId}`);
   }
 }
 

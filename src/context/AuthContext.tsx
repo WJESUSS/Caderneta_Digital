@@ -6,10 +6,11 @@ import {
   observarAssinatura,
   observarClientes,
   observarComercio,
+  observarProdutos,
   registrarCompra,
   registrarPagamento,
 } from '../lib/firestoreService';
-import type { Cliente, Comercio, Usuario } from '../lib/businessRules';
+import type { Cliente, Comercio, Produto, Usuario } from '../lib/businessRules';
 import {
   avaliarUsoPlano,
   contarClientesAtivos,
@@ -26,6 +27,7 @@ interface AuthContextValue {
   usuario: Usuario | null;
   comercio: Comercio | null;
   clientes: Cliente[];
+  produtos: Produto[];
   assinatura: AssinaturaComercio | null;
   planoResolvido: PlanoResolvido;
   usoPlano: UsoPlano;
@@ -57,6 +59,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const [comercio, setComercio] = useState<Comercio | null>(null);
   const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [produtos, setProdutos] = useState<Produto[]>([]);
   const [assinatura, setAssinatura] = useState<AssinaturaComercio | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [loadingComercio, setLoadingComercio] = useState(false);
@@ -74,6 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUsuario(null);
       setComercio(null);
       setClientes([]);
+      setProdutos([]);
       setAssinatura(null);
       setAuthError(null);
       return;
@@ -99,6 +103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUsuario(null);
         setComercio(null);
         setClientes([]);
+        setProdutos([]);
         setAssinatura(null);
         setAuthError(null);
         setLoadingAuth(false);
@@ -125,6 +130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!usuario || !usuario.ativo) {
       setComercio(null);
       setClientes([]);
+      setProdutos([]);
       setAssinatura(null);
       return;
     }
@@ -134,11 +140,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     const unsubCom = observarComercio(usuario.comercioId, setComercio, handleSubError);
     const unsubCli = observarClientes(usuario.comercioId, setClientes, handleSubError);
+    const unsubPrd = observarProdutos(usuario.comercioId, setProdutos);
     // Assinatura usa fallback silencioso para Grátis em caso de erro ou documento inexistente
     const unsubAss = observarAssinatura(usuario.comercioId, setAssinatura);
     return () => {
       unsubCom();
       unsubCli();
+      unsubPrd();
       unsubAss();
     };
   }, [usuario]);
@@ -212,6 +220,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         usuario,
         comercio,
         clientes,
+        produtos,
         assinatura,
         planoResolvido,
         usoPlano,

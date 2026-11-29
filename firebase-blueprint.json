@@ -577,6 +577,43 @@
         }
       },
       "required": ["plano", "validoAte"]
+    },
+    "Produto": {
+      "title": "Produto",
+      "description": "Produto pré-cadastrado pelo comércio para agilizar o lançamento de compras.",
+      "type": "object",
+      "properties": {
+        "comercioId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "valorCentavos": {
+          "type": "integer"
+        },
+        "ativo": {
+          "type": "boolean"
+        },
+        "criadoPor": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "criadoEm": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "atualizadoEm": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["comercioId", "nome", "valorCentavos", "ativo", "criadoPor", "criadoEm", "atualizadoEm"]
     }
   },
   "firestore": {
@@ -623,6 +660,10 @@
     "/assinaturas/{comercioId}": {
       "schema": { "$ref": "#/entities/Assinatura" },
       "description": "Plano pago vigente do comércio (somente leitura para membros; ativado manualmente no Console)."
+    },
+    "/produtos/{produtoId}": {
+      "schema": { "$ref": "#/entities/Produto" },
+      "description": "Catálogo de produtos pré-cadastrados por comércio para agilizar lançamentos de compra."
     }
   }
 }

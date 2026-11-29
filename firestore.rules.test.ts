@@ -120,4 +120,10 @@ describe('Firestore Rules Static Security Assertions (Dirty Dozen)', () => {
     expect(rules).toContain("allow get: if isValidId(comercioId) && isMembroComercio(comercioId);");
     expect(rules).toContain("allow create, update, delete: if false;");
   });
+
+  it('18. Enforces isValidProduto, tenant isolation, server timestamps, and non-deletion on produtos/{produtoId}', () => {
+    expect(rules).toContain("function isValidProduto(data)");
+    expect(rules).toContain("match /produtos/{produtoId}");
+    expect(rules).toContain("affectedKeys().hasOnly([\n          'nome', 'valorCentavos', 'ativo', 'atualizadoEm'\n        ])");
+  });
 });

@@ -230,6 +230,24 @@ service cloud.firestore {
         && (!('dataConclusao' in data) || data.dataConclusao is timestamp);
     }
 
+    function isValidProduto(data) {
+      return data.keys().hasAll([
+          'comercioId', 'nome', 'valorCentavos', 'ativo',
+          'criadoPor', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.keys().hasOnly([
+          'comercioId', 'nome', 'valorCentavos', 'ativo',
+          'criadoPor', 'criadoEm', 'atualizadoEm'
+        ])
+        && isValidId(data.comercioId)
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100
+        && data.valorCentavos is int && data.valorCentavos > 0 && data.valorCentavos <= 100000000
+        && data.ativo is bool
+        && isValidId(data.criadoPor)
+        && data.criadoEm is timestamp
+        && data.atualizadoEm is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /comercios/{comercioId} {
@@ -535,6 +553,29 @@ service cloud.firestore {
       allow get: if isValidId(comercioId) && isMembroComercio(comercioId);
       allow list: if false;
       allow create, update, delete: if false;
+    }
+
+    match /produtos/{produtoId} {
+      allow get: if isValidId(produtoId) && isMembroComercio(resource.data.comercioId);
+      allow list: if isMembroComercio(resource.data.comercioId);
+      allow create: if isValidId(produtoId)
+        && isValidProduto(incoming())
+        && isMembroComercio(incoming().comercioId)
+        && exists(/databases/$(database)/documents/comercios/$(incoming().comercioId))
+        && incoming().criadoPor == request.auth.uid
+        && incoming().criadoEm == request.time
+        && incoming().atualizadoEm == request.time;
+      allow update: if isValidId(produtoId)
+        && isValidProduto(incoming())
+        && isMembroComercio(existing().comercioId)
+        && incoming().comercioId == existing().comercioId
+        && incoming().criadoPor == existing().criadoPor
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().atualizadoEm == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nome', 'valorCentavos', 'ativo', 'atualizadoEm'
+        ]);
+      allow delete: if false;
     }
   }
 }

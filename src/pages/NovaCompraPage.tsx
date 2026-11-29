@@ -1,22 +1,50 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Delete, Search } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookmarkPlus,
+  Check,
+  Delete,
+  Minus,
+  Package,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
   formatCentavos,
   formatWhatsAppDisplay,
   motivoBloqueioWhatsApp,
+  parseBRLToCentavos,
   podeEnviarWhatsApp,
   validarCompra,
+  type Produto,
 } from '../lib/businessRules';
-import { registrarCompra } from '../lib/firestoreService';
+import {
+  cadastrarProduto,
+  desativarProduto,
+  editarProduto,
+  registrarCompra,
+} from '../lib/firestoreService';
 import { enqueueOfflineLancamento, generateIdempotencyKey } from '../lib/offlineQueue';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { PinModal } from '../components/PinModal';
 import { ComprovanteCard, type ComprovanteDados } from '../components/ComprovanteCard';
+import {
+  calcularSubtotalItem,
+  calcularTotalItensCompra,
+  filtrarProdutosPorNome,
+  formatarResumoItensCompra,
+  formatCentavosInput,
+  type ItemCompraRascunho,
+} from '../lib/produtos';
 
 export const NovaCompraPage: React.FC = () => {
-  const { clientes, comercio, usuario, refreshOfflineQueueCount } = useAuth();
+  const { clientes, produtos, comercio, usuario, refreshOfflineQueueCount } = useAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isOnline = useOnlineStatus();
@@ -24,8 +52,28 @@ export const NovaCompraPage: React.FC = () => {
   const initialClientId = searchParams.get('clienteId') || '';
   const [clienteId, setClienteId] = useState(initialClientId);
   const [busca, setBusca] = useState('');
+
+  // Catálogo e lançamento de produtos
+  const [buscaProduto, setBuscaProduto] = useState('');
+  const [itensLista, setItensLista] = useState<ItemCompraRascunho[]>([]);
+  const [itemProdutoId, setItemProdutoId] = useState<string | null>(null);
+  const [itemNome, setItemNome] = useState('');
+  const [itemValorStr, setItemValorStr] = useState('');
+  const [itemQtd, setItemQtd] = useState(1);
+
+  // Cadastro / edição rápida de produto no catálogo
+  const [formProdutoAberto, setFormProdutoAberto] = useState(false);
+  const [produtoEditandoId, setProdutoEditandoId] = useState<string | null>(null);
+  const [catNome, setCatNome] = useState('');
+  const [catValorStr, setCatValorStr] = useState('');
+  const [salvandoProduto, setSalvandoProduto] = useState(false);
+  const [erroProduto, setErroProduto] = useState<string | null>(null);
+  const [msgProduto, setMsgProduto] = useState<string | null>(null);
+
+  // Valor manual no teclado numérico (valor avulso)
   const [centavosDigits, setCentavosDigits] = useState('');
   const [itens, setItens] = useState('');
+  const [itensEditadoManualmente, setItensEditadoManualmente] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -46,7 +94,59 @@ export const NovaCompraPage: React.FC = () => {
     [clientes, clienteId]
   );
 
-  const valorCentavos = Number.parseInt(centavosDigits || '0', 10);
+  const produtosAtivosCatalogo = useMemo(
+    () => produtos.filter((p) => p.ativo),
+    [produtos]
+  );
+
+  const produtosFiltrados = useMemo(
+    () => filtrarProdutosPorNome(produtos, buscaProduto),
+    [produtos, buscaProduto]
+  );
+
+  const itemValorUnitarioCentavos = useMemo(
+    () => parseBRLToCentavos(itemValorStr),
+    [itemValorStr]
+  );
+
+  const itemAtualSubtotalCentavos = useMemo(
+    () => calcularSubtotalItem(itemValorUnitarioCentavos, itemQtd),
+    [itemValorUnitarioCentavos, itemQtd]
+  );
+
+  const totalListaCentavos = useMemo(
+    () => calcularTotalItensCompra(itensLista),
+    [itensLista]
+  );
+
+  const totalItensCentavos = totalListaCentavos + itemAtualSubtotalCentavos;
+  const valorTecladoCentavos = Number.parseInt(centavosDigits || '0', 10);
+  const valorCentavos = totalItensCentavos + valorTecladoCentavos;
+
+  const itensCombinadosParaResumo = useMemo(() => {
+    const lista = [...itensLista];
+    if (itemNome.trim() || itemValorUnitarioCentavos > 0) {
+      lista.push({
+        id: 'atual',
+        produtoId: itemProdutoId || undefined,
+        nome: itemNome.trim() || 'Produto',
+        valorUnitarioCentavos: itemValorUnitarioCentavos,
+        quantidade: itemQtd,
+      });
+    }
+    return lista;
+  }, [itensLista, itemNome, itemValorUnitarioCentavos, itemProdutoId, itemQtd]);
+
+  const resumoAutomaticoItens = useMemo(
+    () => formatarResumoItensCompra(itensCombinadosParaResumo),
+    [itensCombinadosParaResumo]
+  );
+
+  useEffect(() => {
+    if (!itensEditadoManualmente) {
+      setItens(resumoAutomaticoItens);
+    }
+  }, [resumoAutomaticoItens, itensEditadoManualmente]);
 
   const validacao = useMemo(() => {
     if (!clienteSelecionado) return null;
@@ -72,13 +172,191 @@ export const NovaCompraPage: React.FC = () => {
     setCentavosDigits((prev) => prev.slice(0, -1));
   };
 
+  const limparItemAtual = () => {
+    setItemProdutoId(null);
+    setItemNome('');
+    setItemValorStr('');
+    setItemQtd(1);
+    setErro(null);
+  };
+
+  const handleSelecionarProduto = (produto: Produto) => {
+    setErro(null);
+    setItemProdutoId(produto.id);
+    setItemNome(produto.nome);
+    setItemValorStr(formatCentavosInput(produto.valorCentavos));
+    setItemQtd(1);
+  };
+
+  const handleAdicionarItemNaLista = () => {
+    if (itemValorUnitarioCentavos <= 0) {
+      setErro('Informe o valor do produto antes de adicionar à lista.');
+      return;
+    }
+    const novoItem: ItemCompraRascunho = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      produtoId: itemProdutoId || undefined,
+      nome: itemNome.trim() || 'Produto avulso',
+      valorUnitarioCentavos: itemValorUnitarioCentavos,
+      quantidade: itemQtd,
+    };
+    setItensLista((prev) => [...prev, novoItem]);
+    limparItemAtual();
+  };
+
+  const handleAlterarQtdLista = (id: string, delta: number) => {
+    setItensLista((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, quantidade: Math.max(1, Math.min(999, item.quantidade + delta)) }
+          : item
+      )
+    );
+  };
+
+  const handleRemoverItemLista = (id: string) => {
+    setItensLista((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const abrirNovoProduto = () => {
+    setErroProduto(null);
+    setMsgProduto(null);
+    setProdutoEditandoId(null);
+    setCatNome(buscaProduto.trim());
+    setCatValorStr('');
+    setFormProdutoAberto(true);
+  };
+
+  const abrirEditarProduto = (produto: Produto) => {
+    setErroProduto(null);
+    setMsgProduto(null);
+    setProdutoEditandoId(produto.id);
+    setCatNome(produto.nome);
+    setCatValorStr(formatCentavosInput(produto.valorCentavos));
+    setFormProdutoAberto(true);
+  };
+
+  const handleSalvarCatalogo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!comercio || !usuario) return;
+    setErroProduto(null);
+    setMsgProduto(null);
+
+    const nomeLimpo = catNome.trim();
+    const valor = parseBRLToCentavos(catValorStr);
+    if (nomeLimpo.length < 2) {
+      setErroProduto('Informe o nome do produto (pelo menos 2 letras).');
+      return;
+    }
+    if (valor <= 0) {
+      setErroProduto('Informe um valor válido maior que R$ 0,00.');
+      return;
+    }
+
+    setSalvandoProduto(true);
+    try {
+      if (produtoEditandoId) {
+        await editarProduto({
+          produtoId: produtoEditandoId,
+          comercioId: comercio.id,
+          nome: nomeLimpo,
+          valorCentavos: valor,
+          ativo: true,
+          uid: usuario.uid,
+        });
+        if (itemProdutoId === produtoEditandoId) {
+          setItemNome(nomeLimpo);
+          setItemValorStr(formatCentavosInput(valor));
+        }
+        setMsgProduto(`Produto "${nomeLimpo}" atualizado.`);
+      } else {
+        const novoId = await cadastrarProduto({
+          comercioId: comercio.id,
+          nome: nomeLimpo,
+          valorCentavos: valor,
+          uid: usuario.uid,
+        });
+        setItemProdutoId(novoId);
+        setItemNome(nomeLimpo);
+        setItemValorStr(formatCentavosInput(valor));
+        setItemQtd(1);
+        setMsgProduto(`Produto "${nomeLimpo}" salvo e selecionado.`);
+      }
+      setFormProdutoAberto(false);
+      setProdutoEditandoId(null);
+      setCatNome('');
+      setCatValorStr('');
+    } catch (err) {
+      setErroProduto(err instanceof Error ? err.message : 'Não foi possível salvar o produto.');
+    } finally {
+      setSalvandoProduto(false);
+    }
+  };
+
+  const handleSalvarItemManualNoCatalogo = async () => {
+    if (!comercio || !usuario) return;
+    const nomeLimpo = itemNome.trim();
+    if (nomeLimpo.length < 2 || itemValorUnitarioCentavos <= 0) return;
+
+    setErroProduto(null);
+    setMsgProduto(null);
+    setSalvandoProduto(true);
+    try {
+      const novoId = await cadastrarProduto({
+        comercioId: comercio.id,
+        nome: nomeLimpo,
+        valorCentavos: itemValorUnitarioCentavos,
+        uid: usuario.uid,
+      });
+      setItemProdutoId(novoId);
+      setMsgProduto(`"${nomeLimpo}" salvo na lista de produtos.`);
+    } catch (err) {
+      setErroProduto(err instanceof Error ? err.message : 'Não foi possível salvar o produto.');
+    } finally {
+      setSalvandoProduto(false);
+    }
+  };
+
+  const handleDesativarProduto = async (produto: Produto) => {
+    if (!comercio || !usuario) return;
+    setErroProduto(null);
+    setMsgProduto(null);
+    try {
+      await desativarProduto({
+        produtoId: produto.id,
+        comercioId: comercio.id,
+        nome: produto.nome,
+        uid: usuario.uid,
+      });
+      if (itemProdutoId === produto.id) {
+        setItemProdutoId(null);
+      }
+      setMsgProduto(`"${produto.nome}" removido do catálogo.`);
+    } catch (err) {
+      setErroProduto(err instanceof Error ? err.message : 'Não foi possível remover o produto.');
+    }
+  };
+
+  const resetarCompraForm = () => {
+    setConcluido(null);
+    setCentavosDigits('');
+    setItens('');
+    setItensEditadoManualmente(false);
+    setItensLista([]);
+    limparItemAtual();
+    setBuscaProduto('');
+    setMsgProduto(null);
+    setErroProduto(null);
+    setClienteId('');
+  };
+
   const executarCompra = async (autorizadoExcecaoPor?: string) => {
     if (!comercio || !usuario || !clienteSelecionado) return;
     setErro(null);
     setSalvando(true);
     const idempotencyKey = generateIdempotencyKey('cmp');
     const agora = new Date();
-    const itensLimpos = itens.trim();
+    const itensLimpos = (itens.trim() || resumoAutomaticoItens).slice(0, 240);
 
     try {
       if (!isOnline) {
@@ -230,12 +508,7 @@ export const NovaCompraPage: React.FC = () => {
           <>
             <button
               type="button"
-              onClick={() => {
-                setConcluido(null);
-                setCentavosDigits('');
-                setItens('');
-                setClienteId('');
-              }}
+              onClick={resetarCompraForm}
               className="flex min-h-[52px] w-full items-center justify-center rounded-xl bg-teal-700 px-5 py-3 text-base font-semibold text-white hover:bg-teal-800"
             >
               Anotar outra compra
@@ -254,7 +527,7 @@ export const NovaCompraPage: React.FC = () => {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className={`mx-auto space-y-5 ${clienteSelecionado ? 'max-w-5xl' : 'max-w-2xl'}`}>
       <div className="flex items-center gap-3">
         <button
           type="button"
@@ -267,7 +540,9 @@ export const NovaCompraPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-[#14211E]">Nova compra fiado</h1>
           <p className="text-sm text-slate-600">
-            {!clienteSelecionado ? 'Toque 1: escolha o cliente' : 'Toque 2 e 3: valor e confirmar'}
+            {!clienteSelecionado
+              ? 'Toque 1: escolha o cliente'
+              : 'Selecione produtos cadastrados ou informe o valor manual'}
           </p>
         </div>
       </div>
@@ -325,115 +600,576 @@ export const NovaCompraPage: React.FC = () => {
           )}
         </div>
       ) : (
-        /* Passo 2 e 3: Valor no teclado numérico + Confirmar */
-        <div className="rounded-2xl border border-[#E4E4DF] bg-white p-5 sm:p-6 space-y-5">
-          <div className="flex items-center justify-between gap-3 border-b border-[#ECECE7] pb-4">
-            <div>
-              <p className="text-sm text-slate-600">Cliente selecionado</p>
-              <p className="text-lg font-bold text-[#14211E]">{clienteSelecionado.nome}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setClienteId('')}
-              className="min-h-[44px] rounded-xl border border-[#D4D4CE] px-3 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
-            >
-              Trocar
-            </button>
-          </div>
-
-          {/* Visor de valor grande */}
-          <div className="rounded-2xl bg-[#F3F4F1] p-5 text-center">
-            <p className="text-sm font-medium text-slate-600">Valor da compra</p>
-            <p className="mt-1 font-mono-nums text-4xl font-extrabold text-[#14211E]">
-              {formatCentavos(valorCentavos)}
-            </p>
-            {validacao && valorCentavos > 0 && (
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm">
-                <span>
-                  Novo saldo:{' '}
-                  <strong className="font-mono-nums">{formatCentavos(validacao.novoSaldo)}</strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                {validacao.exigePinDono ? (
-                  <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
-                    <AlertTriangle className="h-4 w-4" />
-                    Acima do limite (pede PIN do Dono)
+        /* Passo 2 e 3: Catálogo de produtos + Item manual + Teclado numérico e confirmação */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Coluna esquerda: Cliente, Produtos cadastrados e Lançamento de produto/quantidade */}
+          <div className="lg:col-span-7 space-y-5">
+            {/* Cliente selecionado */}
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#E4E4DF] bg-white p-4 sm:px-6">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">Cliente selecionado</p>
+                <p className="text-lg font-bold text-[#14211E] truncate">
+                  {clienteSelecionado.nome}
+                </p>
+                <p className="text-xs text-slate-600">
+                  Disponível:{' '}
+                  <span className="font-mono-nums font-semibold text-[#14211E]">
+                    {formatCentavos(
+                      Math.max(0, clienteSelecionado.limiteCredito - clienteSelecionado.saldoDevedor)
+                    )}
                   </span>
-                ) : (
-                  <span className="font-semibold text-teal-800">Dentro do limite</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClienteId('')}
+                className="min-h-[44px] rounded-xl border border-[#D4D4CE] px-4 text-sm font-semibold text-[#14211E] hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                Trocar
+              </button>
+            </div>
+
+            {/* Produtos cadastrados + busca */}
+            <section className="rounded-2xl border border-[#E4E4DF] bg-white p-4 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Package className="h-5 w-5 text-teal-700 shrink-0" />
+                  <h2 className="text-lg font-bold text-[#14211E]">Produtos cadastrados</h2>
+                  <span className="text-sm text-slate-500 font-mono-nums">
+                    · {produtosAtivosCatalogo.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={formProdutoAberto ? () => setFormProdutoAberto(false) : abrirNovoProduto}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D4D4CE] bg-[#FAFAF8] px-3.5 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-100 whitespace-nowrap shrink-0"
+                >
+                  {formProdutoAberto ? (
+                    <>
+                      <X className="h-4 w-4" />
+                      <span>Fechar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4 text-teal-700" />
+                      <span>Novo produto</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Formulário inline rápido de cadastro/edição no catálogo */}
+              {formProdutoAberto && (
+                <form
+                  onSubmit={handleSalvarCatalogo}
+                  className="rounded-xl border border-[#D4D4CE] bg-[#FAFAF8] p-4 space-y-3"
+                >
+                  <p className="text-sm font-bold text-[#14211E]">
+                    {produtoEditandoId ? 'Editar produto do catálogo' : 'Cadastrar produto rápido'}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-7">
+                      <label htmlFor="cat-nome" className="block text-xs font-semibold text-slate-700">
+                        Nome do produto
+                      </label>
+                      <input
+                        id="cat-nome"
+                        type="text"
+                        required
+                        maxLength={100}
+                        value={catNome}
+                        onChange={(e) => setCatNome(e.target.value)}
+                        placeholder="Ex: Café 250g"
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-[#D4D4CE] bg-white px-3 text-base text-[#14211E] focus:border-teal-700 focus:outline-none"
+                      />
+                    </div>
+                    <div className="sm:col-span-5">
+                      <label htmlFor="cat-valor" className="block text-xs font-semibold text-slate-700">
+                        Valor (R$)
+                      </label>
+                      <input
+                        id="cat-valor"
+                        type="text"
+                        inputMode="decimal"
+                        required
+                        value={catValorStr}
+                        onChange={(e) => setCatValorStr(e.target.value)}
+                        placeholder="0,00"
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-[#D4D4CE] bg-white px-3 font-mono-nums text-base text-[#14211E] focus:border-teal-700 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormProdutoAberto(false);
+                        setProdutoEditandoId(null);
+                      }}
+                      className="min-h-[44px] rounded-xl border border-[#D4D4CE] bg-white px-4 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={salvandoProduto}
+                      className="min-h-[44px] rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                    >
+                      {salvandoProduto ? 'Salvando...' : 'Salvar produto'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {erroProduto && (
+                <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800" role="alert">
+                  {erroProduto}
+                </p>
+              )}
+              {msgProduto && (
+                <p className="rounded-xl bg-teal-50 px-3.5 py-2.5 text-sm font-medium text-teal-900">
+                  {msgProduto}
+                </p>
+              )}
+
+              {/* Barra de pesquisa de produtos */}
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={buscaProduto}
+                  onChange={(e) => setBuscaProduto(e.target.value)}
+                  placeholder="Buscar produto pelo nome..."
+                  aria-label="Buscar produto pelo nome"
+                  className="min-h-[46px] w-full rounded-xl border border-[#D4D4CE] bg-[#FAFAF8] pl-10 pr-4 text-base text-[#14211E] focus:border-teal-700 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {/* Lista de produtos */}
+              {produtosAtivosCatalogo.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#D4D4CE] bg-[#FAFAF8] p-5 text-center space-y-2">
+                  <p className="text-sm text-slate-600">
+                    Nenhum produto cadastrado ainda. Cadastre seus itens mais vendidos para preencher o valor com um toque.
+                  </p>
+                  {!formProdutoAberto && (
+                    <button
+                      type="button"
+                      onClick={abrirNovoProduto}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Cadastrar primeiro produto</span>
+                    </button>
+                  )}
+                </div>
+              ) : produtosFiltrados.length === 0 ? (
+                <div className="rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-4 text-center space-y-2">
+                  <p className="text-sm text-slate-600">
+                    Nenhum produto encontrado para &ldquo;{buscaProduto.trim()}&rdquo;.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setItemProdutoId(null);
+                      setItemNome(buscaProduto.trim());
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-[#D4D4CE] bg-white px-4 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
+                  >
+                    Lançar &ldquo;{buscaProduto.trim()}&rdquo; manualmente abaixo
+                  </button>
+                </div>
+              ) : (
+                <ul className="max-h-60 overflow-y-auto divide-y divide-[#ECECE7] rounded-xl border border-[#ECECE7]">
+                  {produtosFiltrados.map((p) => {
+                    const selecionado = itemProdutoId === p.id;
+                    return (
+                      <li
+                        key={p.id}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                          selecionado ? 'bg-teal-50/80' : 'hover:bg-[#FAFAF8]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelecionarProduto(p)}
+                          className="flex min-h-[44px] flex-1 items-center justify-between gap-3 text-left min-w-0"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {selecionado && (
+                              <Check className="h-4 w-4 text-teal-700 shrink-0" />
+                            )}
+                            <span className="text-base font-semibold text-[#14211E] truncate">
+                              {p.nome}
+                            </span>
+                          </span>
+                          <span className="font-mono-nums text-base font-bold text-teal-800 shrink-0">
+                            {formatCentavos(p.valorCentavos)}
+                          </span>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => abrirEditarProduto(p)}
+                            aria-label={`Editar ${p.nome}`}
+                            title="Editar produto"
+                            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-[#14211E]"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDesativarProduto(p)}
+                            aria-label={`Remover ${p.nome}`}
+                            title="Remover produto do catálogo"
+                            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {/* Produto selecionado / Lançamento manual com quantidade */}
+            <section className="rounded-2xl border border-[#E4E4DF] bg-white p-4 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-[#14211E]">
+                  {itemProdutoId ? 'Produto selecionado' : 'Adicionar produto manual ou item'}
+                </h2>
+                {(itemNome || itemValorStr || itemQtd > 1) && (
+                  <button
+                    type="button"
+                    onClick={limparItemAtual}
+                    className="min-h-[38px] rounded-lg px-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 hover:text-[#14211E]"
+                  >
+                    Limpar
+                  </button>
                 )}
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-6">
+                  <label htmlFor="item-nome" className="block text-sm font-semibold text-slate-700">
+                    Nome do produto
+                  </label>
+                  <input
+                    id="item-nome"
+                    type="text"
+                    maxLength={100}
+                    value={itemNome}
+                    onChange={(e) => {
+                      setItemNome(e.target.value);
+                      if (itemProdutoId) setItemProdutoId(null);
+                    }}
+                    placeholder="Ex: Café, Pão, Queijo..."
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-[#D4D4CE] px-3.5 text-base text-[#14211E] focus:border-teal-700 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label htmlFor="item-valor" className="block text-sm font-semibold text-slate-700">
+                    Valor (R$)
+                  </label>
+                  <input
+                    id="item-valor"
+                    type="text"
+                    inputMode="decimal"
+                    value={itemValorStr}
+                    onChange={(e) => {
+                      setErro(null);
+                      setItemValorStr(e.target.value);
+                    }}
+                    placeholder="0,00"
+                    className="mt-1 min-h-[48px] w-full rounded-xl border border-[#D4D4CE] px-3 font-mono-nums text-base text-[#14211E] focus:border-teal-700 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label htmlFor="item-qtd" className="block text-sm font-semibold text-slate-700">
+                    Quantidade
+                  </label>
+                  <div className="mt-1 flex items-center rounded-xl border border-[#D4D4CE] bg-white">
+                    <button
+                      type="button"
+                      onClick={() => setItemQtd((q) => Math.max(1, q - 1))}
+                      aria-label="Diminuir quantidade"
+                      className="flex min-h-[46px] min-w-[44px] items-center justify-center text-[#14211E] hover:bg-slate-50 rounded-l-xl"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <input
+                      id="item-qtd"
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={itemQtd}
+                      onChange={(e) =>
+                        setItemQtd(Math.max(1, Math.min(999, Number.parseInt(e.target.value, 10) || 1)))
+                      }
+                      className="min-h-[46px] w-full min-w-[36px] text-center font-mono-nums text-base font-bold text-[#14211E] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setItemQtd((q) => Math.min(999, q + 1))}
+                      aria-label="Aumentar quantidade"
+                      className="flex min-h-[46px] min-w-[44px] items-center justify-center text-[#14211E] hover:bg-slate-50 rounded-r-xl"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#ECECE7] pt-3">
+                <div className="text-sm text-slate-700">
+                  Subtotal do item:{' '}
+                  <strong className="font-mono-nums text-base font-bold text-[#14211E]">
+                    {formatCentavos(itemAtualSubtotalCentavos)}
+                  </strong>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!itemProdutoId && itemNome.trim().length >= 2 && itemValorUnitarioCentavos > 0 && (
+                    <button
+                      type="button"
+                      disabled={salvandoProduto}
+                      onClick={() => void handleSalvarItemManualNoCatalogo()}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#D4D4CE] bg-white px-3.5 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      <BookmarkPlus className="h-4 w-4 text-teal-700" />
+                      <span>Salvar no catálogo</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={itemValorUnitarioCentavos <= 0}
+                    onClick={handleAdicionarItemNaLista}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-teal-700 bg-teal-50 px-4 py-2 text-sm font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-40 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Incluir mais um item</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Lista de itens já incluídos nesta compra */}
+              {itensLista.length > 0 && (
+                <div className="border-t border-[#ECECE7] pt-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-bold text-[#14211E]">
+                      Itens na compra ({itensLista.length})
+                    </p>
+                    <span className="font-mono-nums text-sm font-bold text-teal-800">
+                      Subtotal lista: {formatCentavos(totalListaCentavos)}
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-[#ECECE7] rounded-xl border border-[#ECECE7] bg-[#FAFAF8]">
+                    {itensLista.map((item) => {
+                      const sub = calcularSubtotalItem(item.valorUnitarioCentavos, item.quantidade);
+                      return (
+                        <li
+                          key={item.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-bold text-[#14211E] truncate">{item.nome}</p>
+                            <p className="font-mono-nums text-xs text-slate-600">
+                              {formatCentavos(item.valorUnitarioCentavos)} un.
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center rounded-lg border border-[#D4D4CE] bg-white">
+                              <button
+                                type="button"
+                                onClick={() => handleAlterarQtdLista(item.id, -1)}
+                                aria-label={`Diminuir quantidade de ${item.nome}`}
+                                className="flex min-h-[38px] min-w-[38px] items-center justify-center text-[#14211E] hover:bg-slate-50"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="min-w-[28px] text-center font-mono-nums text-sm font-bold text-[#14211E]">
+                                {item.quantidade}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleAlterarQtdLista(item.id, 1)}
+                                aria-label={`Aumentar quantidade de ${item.nome}`}
+                                className="flex min-h-[38px] min-w-[38px] items-center justify-center text-[#14211E] hover:bg-slate-50"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            <span className="min-w-[78px] text-right font-mono-nums text-sm font-bold text-[#14211E]">
+                              {formatCentavos(sub)}
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoverItemLista(item.id)}
+                              aria-label={`Remover ${item.nome} da compra`}
+                              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Coluna direita: Visor total, Teclado numérico manual, Observação e Confirmação */}
+          <div className="lg:col-span-5 lg:sticky lg:top-20 rounded-2xl border border-[#E4E4DF] bg-white p-5 sm:p-6 space-y-5">
+            {/* Visor de valor grande */}
+            <div className="rounded-2xl bg-[#F3F4F1] p-5 text-center">
+              <p className="text-sm font-medium text-slate-600">Valor total da compra</p>
+              <p className="mt-1 font-mono-nums text-4xl font-extrabold text-[#14211E]">
+                {formatCentavos(valorCentavos)}
+              </p>
+
+              {totalItensCentavos > 0 && valorTecladoCentavos > 0 && (
+                <p className="mt-1.5 font-mono-nums text-xs text-slate-600">
+                  Produtos: {formatCentavos(totalItensCentavos)} · Valor avulso:{' '}
+                  {formatCentavos(valorTecladoCentavos)}
+                </p>
+              )}
+
+              {validacao && valorCentavos > 0 && (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm">
+                  <span>
+                    Novo saldo:{' '}
+                    <strong className="font-mono-nums">{formatCentavos(validacao.novoSaldo)}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  {validacao.exigePinDono ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
+                      <AlertTriangle className="h-4 w-4" />
+                      Acima do limite (pede PIN do Dono)
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-teal-800">Dentro do limite</span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Atalhos rápidos + Teclado numérico tátil (valor manual rápido/avulso) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-600">
+                  Valor manual rápido {totalItensCentavos > 0 ? '(adicional avulso)' : ''}
+                </p>
+                {valorTecladoCentavos > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCentavosDigits('')}
+                    className="text-xs font-semibold text-teal-800 hover:underline"
+                  >
+                    Zerar teclado
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                {[500, 1000, 2000, 5000].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setErro(null);
+                      setCentavosDigits(String(valorTecladoCentavos + val));
+                    }}
+                    className="min-h-[44px] rounded-xl border border-[#D4D4CE] bg-white font-mono-nums text-sm font-bold text-[#14211E] hover:bg-slate-50"
+                  >
+                    +{formatCentavos(val)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0'].map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => appendDigit(key)}
+                    className="min-h-[52px] rounded-xl border border-[#E4E4DF] bg-[#FAFAF8] font-mono-nums text-xl font-bold text-[#14211E] hover:bg-slate-100 active:scale-[0.98] transition-transform"
+                  >
+                    {key}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleBackspace}
+                  aria-label="Apagar último dígito"
+                  className="min-h-[52px] flex items-center justify-center rounded-xl border border-[#E4E4DF] bg-[#FAFAF8] text-[#14211E] hover:bg-slate-100 active:scale-[0.98]"
+                >
+                  <Delete className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="itens-compra" className="block text-sm font-semibold text-slate-700">
+                  O que comprou? (opcional)
+                </label>
+                {itensEditadoManualmente && resumoAutomaticoItens && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setItensEditadoManualmente(false);
+                      setItens(resumoAutomaticoItens);
+                    }}
+                    className="text-xs font-semibold text-teal-800 hover:underline"
+                  >
+                    Preencher dos itens
+                  </button>
+                )}
+              </div>
+              <input
+                id="itens-compra"
+                type="text"
+                maxLength={240}
+                value={itens}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setItens(val);
+                  setItensEditadoManualmente(val.trim().length > 0);
+                }}
+                placeholder="Ex: Pão, café e leite"
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-[#D4D4CE] px-4 text-base text-[#14211E] focus:border-teal-700 focus:outline-none"
+              />
+            </div>
+
+            {erro && (
+              <p className="rounded-xl bg-red-50 px-4 py-3 text-base font-medium text-red-800" role="alert">
+                {erro}
+              </p>
             )}
-          </div>
 
-          {/* Atalhos rápidos + Teclado numérico tátil */}
-          <div className="grid grid-cols-4 gap-2">
-            {[500, 1000, 2000, 5000].map((val) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setCentavosDigits(String(valorCentavos + val))}
-                className="min-h-[44px] rounded-xl border border-[#D4D4CE] bg-white font-mono-nums text-sm font-bold text-[#14211E] hover:bg-slate-50"
-              >
-                +{formatCentavos(val)}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            {['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0'].map((key) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => appendDigit(key)}
-                className="min-h-[56px] rounded-xl border border-[#E4E4DF] bg-[#FAFAF8] font-mono-nums text-2xl font-bold text-[#14211E] hover:bg-slate-100 active:scale-[0.98] transition-transform"
-              >
-                {key}
-              </button>
-            ))}
             <button
               type="button"
-              onClick={handleBackspace}
-              aria-label="Apagar último dígito"
-              className="min-h-[56px] flex items-center justify-center rounded-xl border border-[#E4E4DF] bg-[#FAFAF8] text-[#14211E] hover:bg-slate-100 active:scale-[0.98]"
+              disabled={salvando || valorCentavos <= 0}
+              onClick={handleConfirmar}
+              className="min-h-[56px] w-full rounded-2xl bg-teal-700 px-6 py-4 text-lg font-bold text-white hover:bg-teal-800 disabled:opacity-50"
             >
-              <Delete className="h-6 w-6" />
+              {salvando
+                ? 'Registrando...'
+                : validacao?.exigePinDono
+                ? 'Liberar com PIN do Dono'
+                : 'Confirmar compra'}
             </button>
           </div>
-
-          <div>
-            <label htmlFor="itens-compra" className="block text-sm font-semibold text-slate-700">
-              O que comprou? (opcional)
-            </label>
-            <input
-              id="itens-compra"
-              type="text"
-              maxLength={240}
-              value={itens}
-              onChange={(e) => setItens(e.target.value)}
-              placeholder="Ex: Pão, café e leite"
-              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-[#D4D4CE] px-4 text-base text-[#14211E] focus:border-teal-700 focus:outline-none"
-            />
-          </div>
-
-          {erro && (
-            <p className="rounded-xl bg-red-50 px-4 py-3 text-base font-medium text-red-800" role="alert">
-              {erro}
-            </p>
-          )}
-
-          <button
-            type="button"
-            disabled={salvando || valorCentavos <= 0}
-            onClick={handleConfirmar}
-            className="min-h-[56px] w-full rounded-2xl bg-teal-700 px-6 py-4 text-lg font-bold text-white hover:bg-teal-800 disabled:opacity-50"
-          >
-            {salvando
-              ? 'Registrando...'
-              : validacao?.exigePinDono
-              ? 'Liberar com PIN do Dono'
-              : 'Confirmar compra'}
-          </button>
         </div>
       )}
 
