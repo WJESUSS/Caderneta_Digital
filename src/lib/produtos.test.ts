@@ -71,9 +71,11 @@ describe('Produtos e cálculo de compra (src/lib/produtos.ts)', () => {
   });
 
   it('fornece lista válida de produtos pré-configurados com chaves únicas', () => {
-    expect(PRODUTOS_PRE_CONFIGURADOS.length).toBeGreaterThanOrEqual(10);
+    expect(PRODUTOS_PRE_CONFIGURADOS.length).toBeGreaterThanOrEqual(44);
     const chaves = new Set(PRODUTOS_PRE_CONFIGURADOS.map((p) => p.chave));
+    const nomes = new Set(PRODUTOS_PRE_CONFIGURADOS.map((p) => p.nome.toLowerCase()));
     expect(chaves.size).toBe(PRODUTOS_PRE_CONFIGURADOS.length);
+    expect(nomes.size).toBe(PRODUTOS_PRE_CONFIGURADOS.length);
     for (const p of PRODUTOS_PRE_CONFIGURADOS) {
       expect(p.nome.trim().length).toBeGreaterThanOrEqual(2);
       expect(Number.isInteger(p.valorCentavosSugerido)).toBe(true);

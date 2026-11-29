@@ -84,6 +84,7 @@ export const NovaCompraPage: React.FC = () => {
 
   // Produtos pré-configurados (sugestões editáveis)
   const [sugestoesAbertas, setSugestoesAbertas] = useState(false);
+  const [buscaSugestao, setBuscaSugestao] = useState('');
   const [sugestoesRascunho, setSugestoesRascunho] = useState<SugestaoRascunho[]>([]);
   const [salvandoLote, setSalvandoLote] = useState(false);
   const [salvandoChaveUnica, setSalvandoChaveUnica] = useState<string | null>(null);
@@ -266,6 +267,7 @@ export const NovaCompraPage: React.FC = () => {
     setMsgProduto(null);
     setFormProdutoAberto(false);
     setProdutoEditandoId(null);
+    setBuscaSugestao('');
     setSugestoesRascunho(
       PRODUTOS_PRE_CONFIGURADOS.map((p) => ({
         chave: p.chave,
@@ -827,7 +829,7 @@ export const NovaCompraPage: React.FC = () => {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="text-sm font-bold text-[#14211E]">
-                        Produtos pré-configurados
+                        Produtos pré-configurados · {sugestoesRascunho.length}
                       </p>
                       <p className="text-xs text-slate-600">
                         Ajuste o nome e o valor (R$) e adicione um por vez ou vários juntos.
@@ -845,8 +847,29 @@ export const NovaCompraPage: React.FC = () => {
                     </button>
                   </div>
 
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={buscaSugestao}
+                      onChange={(e) => setBuscaSugestao(e.target.value)}
+                      placeholder="Filtrar sugestões por nome ou categoria..."
+                      aria-label="Filtrar sugestões por nome ou categoria"
+                      className="min-h-[42px] w-full rounded-xl border border-[#D4D4CE] bg-white pl-9 pr-3 text-sm text-[#14211E] focus:border-teal-700 focus:outline-none"
+                    />
+                  </div>
+
                   <ul className="max-h-80 overflow-y-auto space-y-2.5 pr-0.5">
-                    {sugestoesRascunho.map((item) => {
+                    {sugestoesRascunho
+                      .filter((item) => {
+                        const termo = normalizarTextoBusca(buscaSugestao);
+                        if (!termo) return true;
+                        return (
+                          normalizarTextoBusca(item.nome).includes(termo) ||
+                          normalizarTextoBusca(item.categoria).includes(termo)
+                        );
+                      })
+                      .map((item) => {
                       const jaNoCatalogo = nomesCatalogoNormalizados.has(
                         normalizarTextoBusca(item.nome)
                       );
