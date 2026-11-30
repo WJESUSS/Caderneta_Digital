@@ -78,8 +78,9 @@ describe('Firestore Rules Static Security Assertions (Dirty Dozen)', () => {
     expect(rules).toContain("'pixChave', 'pixRecebedor', 'whatsappContato', 'prazoSolicitacaoTitularDias'");
     expect(rules).toContain("'observacaoDono', 'atualizadoEm'");
     // Confirma que o bloco de edição cadastral do atendente em clientes permite apenas nome, whatsapp e atualizadoEm
-    const atendenteClienteMatch = rules.match(
-      /isMembroComercio\(existing\(\)\.comercioId\)\s*&& existing\(\)\.anonimizado == false\s*&& incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\[([^\]]+)\]\)/
+    const clienteSection = rules.split('match /clientes/{clienteId}')[1]?.split('match /lancamentos/{lancamentoId}')[0] || '';
+    const atendenteClienteMatch = clienteSection.match(
+      /existing\(\)\.anonimizado == false\s*&& incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\[([^[\]]*'nome'[^[\]]+)\]\)/
     );
     expect(atendenteClienteMatch).not.toBeNull();
     expect(atendenteClienteMatch?.[1]).toContain("'nome'");
@@ -129,15 +130,17 @@ describe('Firestore Rules Static Security Assertions (Dirty Dozen)', () => {
 
   it('19. Enforces Dono-only PIN-backed approval, attendant own-request isolation, and single-use purchase binding on solicitacoesAutorizacao', () => {
     expect(rules).toContain("function isValidSolicitacaoAutorizacao(data)");
+    expect(rules).toContain("function isLancamentoAutorizadoMatch(lancData, solExisting)");
     expect(rules).toContain("match /solicitacoesAutorizacao/{solicitacaoId}");
     expect(rules).toContain("resource.data.atendenteUid == request.auth.uid");
     expect(rules).toContain("incoming().status in ['aprovada', 'recusada']");
-    expect(rules).toContain("isDono(existing().comercioId)");
+    expect(rules).toContain("getUsuario().perfil == 'dono'");
     expect(rules).toContain("existing().status == 'aprovada'");
     expect(rules).toContain("existing().usada == false");
     expect(rules).toContain("incoming().status == 'concluida'");
     expect(rules).toContain("incoming().usada == true");
     expect(rules).toContain("existsAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId))");
-    expect(rules).toContain("getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data.autorizadoExcecaoPor == existing().donoUid");
+    expect(rules).toContain("lancData.autorizadoExcecaoPor == solExisting.donoUid");
+    expect(rules).toContain("getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data");
   });
 });

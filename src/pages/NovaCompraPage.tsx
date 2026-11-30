@@ -815,11 +815,22 @@ export const NovaCompraPage: React.FC = () => {
         motivoBloqueioWhatsApp: motivoBloqueioWhatsApp(clienteSelecionado),
       });
     } catch (err) {
-      setErro(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível concluir a compra com a autorização.'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Não foi possível concluir a compra com a autorização.';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('PERMISSION_DENIED')) {
+        setErro(
+          'Sem permissão no Firestore para finalizar a compra autorizada. Recarregue a página e tente novamente.'
+        );
+      } else if (msg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(msg);
+          setErro(String(parsed?.error || 'Não foi possível concluir a compra com a autorização.'));
+        } catch {
+          setErro(msg);
+        }
+      } else {
+        setErro(msg);
+      }
     } finally {
       setSalvando(false);
     }
