@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Search } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, QrCode, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
   formatCentavos,
@@ -198,19 +198,28 @@ export const ReceberPagamentoPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => (clienteSelecionado && !initialClientId ? setClienteId('') : navigate(-1))}
-          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#E4E4DF] bg-white text-[#14211E] hover:bg-slate-50"
-          aria-label="Voltar"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <div>
-          <h1 className="text-2xl font-bold text-[#14211E]">Receber pagamento</h1>
-          <p className="text-sm text-slate-600">Abate automaticamente da compra vencida mais antiga</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => (clienteSelecionado && !initialClientId ? setClienteId('') : navigate(-1))}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#E4E4DF] bg-white text-[#14211E] hover:bg-slate-50"
+            aria-label="Voltar"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <div>
+            <h1 className="text-2xl font-bold text-[#14211E]">Receber pagamento</h1>
+            <p className="text-sm text-slate-600">Abate automaticamente da compra vencida mais antiga</p>
+          </div>
         </div>
+        <Link
+          to={clienteSelecionado ? `/pix-rapido?clienteId=${clienteSelecionado.id}` : '/pix-rapido'}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-teal-700/40 bg-teal-50/70 px-4 py-2 text-sm font-semibold text-teal-900 hover:bg-teal-100/70 whitespace-nowrap shrink-0"
+        >
+          <QrCode className="h-4 w-4 text-teal-700" />
+          <span>Pix rápido</span>
+        </Link>
       </div>
 
       {!clienteSelecionado ? (

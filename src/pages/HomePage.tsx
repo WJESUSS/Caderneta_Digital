@@ -119,20 +119,28 @@ export const HomePage: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('/receber-pagamento')}
-              className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-3 text-base font-semibold text-[#14211E] hover:bg-slate-50 transition-colors"
+              className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-3 text-base font-semibold text-[#14211E] hover:bg-slate-50 transition-colors whitespace-nowrap"
             >
-              <ArrowDownLeft className="h-5 w-5 text-teal-700" />
+              <ArrowDownLeft className="h-5 w-5 text-teal-700 shrink-0" />
               <span>Receber pagamento</span>
             </button>
 
             <Link
-              to="/qr"
-              className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-3 text-base font-semibold text-[#14211E] hover:bg-slate-50 transition-colors"
+              to="/pix-rapido"
+              className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-teal-700/40 bg-teal-50/70 px-4 py-3 text-base font-semibold text-teal-900 hover:bg-teal-100/70 transition-colors whitespace-nowrap"
             >
-              <QrCode className="h-5 w-5 text-teal-700" />
-              <span>QR Code do app</span>
+              <QrCode className="h-5 w-5 text-teal-700 shrink-0" />
+              <span>Pix rápido</span>
             </Link>
           </div>
+
+          <Link
+            to="/qr"
+            className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-2.5 text-sm font-semibold text-[#14211E] hover:bg-slate-50 transition-colors whitespace-nowrap"
+          >
+            <QrCode className="h-4 w-4 text-teal-700 shrink-0" />
+            <span>QR Code do app</span>
+          </Link>
         </div>
       </section>
 

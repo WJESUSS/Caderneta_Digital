@@ -11,6 +11,7 @@ import {
   Link2,
   MessageCircle,
   Plus,
+  QrCode,
   RotateCcw,
   ShieldCheck,
   ShieldOff,
@@ -641,22 +642,32 @@ export const ClienteFichaPage: React.FC = () => {
       </div>
 
       {/* Botões de ação */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Link
           to={`/nova-compra?clienteId=${cliente.id}`}
-          className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-base font-semibold text-white hover:bg-teal-800"
+          className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-base font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
         >
-          <Plus className="h-5 w-5" />
+          <Plus className="h-5 w-5 shrink-0" />
           <span>+ Nova compra</span>
         </Link>
 
         <Link
           to={`/receber-pagamento?clienteId=${cliente.id}`}
-          className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-5 py-3 text-base font-semibold text-[#14211E] hover:bg-slate-50"
+          className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-5 py-3 text-base font-semibold text-[#14211E] hover:bg-slate-50 whitespace-nowrap"
         >
-          <ArrowDownLeft className="h-5 w-5 text-teal-700" />
+          <ArrowDownLeft className="h-5 w-5 text-teal-700 shrink-0" />
           <span>Receber pagamento</span>
         </Link>
+
+        {!cliente.anonimizado && cliente.saldoDevedor > 0 && (
+          <Link
+            to={`/pix-rapido?clienteId=${cliente.id}`}
+            className="flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-teal-700/40 bg-teal-50/70 px-5 py-3 text-base font-semibold text-teal-900 hover:bg-teal-100/70 whitespace-nowrap"
+          >
+            <QrCode className="h-5 w-5 text-teal-700 shrink-0" />
+            <span>Pix rápido</span>
+          </Link>
+        )}
 
         {!cliente.anonimizado &&
           (whatsappPermitido ? (
