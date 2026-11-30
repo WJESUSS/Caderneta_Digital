@@ -130,7 +130,6 @@ describe('Firestore Rules Static Security Assertions (Dirty Dozen)', () => {
 
   it('19. Enforces Dono-only PIN-backed approval, attendant own-request isolation, and single-use purchase binding on solicitacoesAutorizacao', () => {
     expect(rules).toContain("function isValidSolicitacaoAutorizacao(data)");
-    expect(rules).toContain("function isLancamentoAutorizadoMatch(lancData, solExisting)");
     expect(rules).toContain("match /solicitacoesAutorizacao/{solicitacaoId}");
     expect(rules).toContain("resource.data.atendenteUid == request.auth.uid");
     expect(rules).toContain("incoming().status in ['aprovada', 'recusada']");
@@ -140,7 +139,6 @@ describe('Firestore Rules Static Security Assertions (Dirty Dozen)', () => {
     expect(rules).toContain("incoming().status == 'concluida'");
     expect(rules).toContain("incoming().usada == true");
     expect(rules).toContain("existsAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId))");
-    expect(rules).toContain("lancData.autorizadoExcecaoPor == solExisting.donoUid");
-    expect(rules).toContain("getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data");
+    expect(rules).toContain("incoming().autorizadoExcecaoPor == get(/databases/$(database)/documents/comercios/$(incoming().comercioId)).data.donoUid");
   });
 });

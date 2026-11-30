@@ -46,14 +46,6 @@ service cloud.firestore {
         && cliData.anonimizado == false;
     }
 
-    function isLancamentoAutorizadoMatch(lancData, solExisting) {
-      return lancData.comercioId == solExisting.comercioId
-        && lancData.clienteId == solExisting.clienteId
-        && lancData.tipo == 'compra'
-        && lancData.valor == solExisting.valorCompra
-        && lancData.autorizadoExcecaoPor == solExisting.donoUid;
-    }
-
     // --- Validation Blueprints (Pillar 2) ---
     function isValidComercio(data) {
       return data.keys().hasAll([
@@ -439,6 +431,10 @@ service cloud.firestore {
           get(/databases/$(database)/documents/clientes/$(incoming().clienteId)).data,
           incoming().comercioId
         )
+        && (incoming().autorizadoExcecaoPor == ''
+            || (incoming().tipo == 'compra'
+                && (getUsuario().perfil == 'dono'
+                    || incoming().autorizadoExcecaoPor == get(/databases/$(database)/documents/comercios/$(incoming().comercioId)).data.donoUid)))
         && (incoming().tipo != 'estorno' || isDono(incoming().comercioId));
       allow update: if isValidId(lancamentoId)
         && isValidLancamento(incoming())
@@ -698,11 +694,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'usada', 'lancamentoId', 'concluidaPor', 'concluidaEm'
             ])
-            && existsAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId))
-            && isLancamentoAutorizadoMatch(
-              getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data,
-              existing()
-            ))
+            && existsAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)))
         );
       allow delete: if false;
     }

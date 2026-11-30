@@ -2482,130 +2482,132 @@ export async function concluirCompraComAutorizacao(params: {
   let numeroLancamento = '';
 
   try {
-    await runTransaction(db, async (tx) => {
-      const comRef = doc(db, 'comercios', params.comercioId);
-      const cliRef = doc(db, 'clientes', params.clienteId);
-      const solRef = doc(db, 'solicitacoesAutorizacao', params.solicitacaoId);
-      const [comSnap, cliSnap, solSnap] = await Promise.all([
-        tx.get(comRef),
-        tx.get(cliRef),
-        tx.get(solRef),
-      ]);
+    const comRef = doc(db, 'comercios', params.comercioId);
+    const cliRef = doc(db, 'clientes', params.clienteId);
+    const solRef = doc(db, 'solicitacoesAutorizacao', params.solicitacaoId);
+    const [comSnap, cliSnap, solSnap] = await Promise.all([
+      getDocFromServer(comRef),
+      getDocFromServer(cliRef),
+      getDocFromServer(solRef),
+    ]);
 
-      if (!comSnap.exists()) throw new Error('Comércio não encontrado.');
-      if (!cliSnap.exists()) throw new Error('Cliente não encontrado.');
-      if (!solSnap.exists()) throw new Error('Solicitação de autorização não encontrada.');
+    if (!comSnap.exists()) throw new Error('Comércio não encontrado.');
+    if (!cliSnap.exists()) throw new Error('Cliente não encontrado.');
+    if (!solSnap.exists()) throw new Error('Solicitação de autorização não encontrada.');
 
-      const sol = solSnap.data();
-      if (sol.comercioId !== params.comercioId) {
-        throw new Error('Solicitação não pertence a este comércio.');
-      }
-      if (sol.status !== 'aprovada' || sol.usada === true || Boolean(sol.lancamentoId)) {
-        throw new Error('Esta autorização não está disponível ou já foi utilizada.');
-      }
-      if (sol.clienteId !== params.clienteId || Number(sol.valorCompra) !== valorCompra) {
-        throw new Error('Cliente ou valor da compra não confere com a solicitação autorizada.');
-      }
-      const donoUid = String(sol.donoUid ?? '');
-      if (!donoUid || donoUid !== serverValidation.donoUid) {
-        throw new Error('Autorização sem validação válida do proprietário.');
-      }
+    const sol = solSnap.data();
+    if (sol.comercioId !== params.comercioId) {
+      throw new Error('Solicitação não pertence a este comércio.');
+    }
+    if (sol.status !== 'aprovada' || sol.usada === true || Boolean(sol.lancamentoId)) {
+      throw new Error('Esta autorização não está disponível ou já foi utilizada.');
+    }
+    if (sol.clienteId !== params.clienteId || Number(sol.valorCompra) !== valorCompra) {
+      throw new Error('Cliente ou valor da compra não confere com a solicitação autorizada.');
+    }
+    const donoUid = String(sol.donoUid ?? '');
+    if (!donoUid || donoUid !== serverValidation.donoUid) {
+      throw new Error('Autorização sem validação válida do proprietário.');
+    }
 
-      const cli = cliSnap.data();
-      if (!cli.ativo || cli.anonimizado) {
-        throw new Error('Cliente inativo ou anonimizado.');
-      }
+    const cli = cliSnap.data();
+    if (!cli.ativo || cli.anonimizado) {
+      throw new Error('Cliente inativo ou anonimizado.');
+    }
 
-      const proximoNumero = Number(comSnap.data()?.ultimoNumeroLancamento ?? 0) + 1;
-      numeroLancamento = formatarNumeroLancamento('compra', proximoNumero);
+    const proximoNumero = Number(comSnap.data()?.ultimoNumeroLancamento ?? 0) + 1;
+    numeroLancamento = formatarNumeroLancamento('compra', proximoNumero);
 
-      clienteNome = String(cli.nome);
-      clienteWhatsapp = String(cli.whatsapp);
-      limiteCreditoCliente = Number(cli.limiteCredito ?? 0);
-      const diaVencimento = Number(cli.diaVencimento ?? 10);
+    clienteNome = String(cli.nome);
+    clienteWhatsapp = String(cli.whatsapp);
+    limiteCreditoCliente = Number(cli.limiteCredito ?? 0);
+    const diaVencimento = Number(cli.diaVencimento ?? 10);
 
-      const baseCalc: LancamentoCalcInput[] = existingLancamentos.map((l) => ({
-        id: l.id,
-        tipo: l.tipo,
-        valor: l.valor,
-        vencimento: l.vencimento,
-        estornoDe: l.estornoDe,
-        criadoEmMs: l.criadoEmMs,
-      }));
-      const atual = recalcularCarteiraCliente(baseCalc, hojeBahia);
-      saldoAnterior = atual.saldoDevedor;
+    const baseCalc: LancamentoCalcInput[] = existingLancamentos.map((l) => ({
+      id: l.id,
+      tipo: l.tipo,
+      valor: l.valor,
+      vencimento: l.vencimento,
+      estornoDe: l.estornoDe,
+      criadoEmMs: l.criadoEmMs,
+    }));
+    const atual = recalcularCarteiraCliente(baseCalc, hojeBahia);
+    saldoAnterior = atual.saldoDevedor;
 
-      vencimentoStr = calcularVencimentoCompra(agora, diaVencimento);
-      novoLancamentoCalc = {
-        id: lancamentoId,
-        tipo: 'compra',
-        valor: valorCompra,
-        vencimento: vencimentoStr,
-        estornoDe: '',
-        criadoEmMs: agora.getTime(),
-      };
+    vencimentoStr = calcularVencimentoCompra(agora, diaVencimento);
+    novoLancamentoCalc = {
+      id: lancamentoId,
+      tipo: 'compra',
+      valor: valorCompra,
+      vencimento: vencimentoStr,
+      estornoDe: '',
+      criadoEmMs: agora.getTime(),
+    };
 
-      const novoCalc = recalcularCarteiraCliente([...baseCalc, novoLancamentoCalc], hojeBahia);
-      resultadoCarteiraFinal = novoCalc;
-      const valorEmAbertoCompra = novoCalc.comprasAtualizadas.get(lancamentoId) ?? valorCompra;
+    const novoCalc = recalcularCarteiraCliente([...baseCalc, novoLancamentoCalc], hojeBahia);
+    resultadoCarteiraFinal = novoCalc;
+    const valorEmAbertoCompra = novoCalc.comprasAtualizadas.get(lancamentoId) ?? valorCompra;
 
-      tx.set(doc(db, 'lancamentos', lancamentoId), {
-        comercioId: params.comercioId,
-        clienteId: params.clienteId,
-        numero: numeroLancamento,
-        tipo: 'compra',
-        valor: valorCompra,
-        forma: 'fiado',
-        itens: (params.itens ?? String(sol.itens ?? '')).trim().slice(0, 240),
-        vencimento: vencimentoStr,
-        valorEmAberto: valorEmAbertoCompra,
-        autorizadoExcecaoPor: donoUid,
-        estornoDe: '',
-        justificativa: '',
-        idempotencyKey: idem,
-        criadoPor: params.uid,
-        criadoEm: serverTimestamp(),
-      });
-
-      const numeroSeq = Number.parseInt(numeroLancamento.split('-')[1] || '1', 10);
-      tx.update(comRef, {
-        ultimoNumeroLancamento: numeroSeq,
-      });
-
-      tx.update(cliRef, {
-        saldoDevedor: novoCalc.saldoDevedor,
-        valorVencido: novoCalc.valorVencido,
-        valorAVencer: novoCalc.valorAVencer,
-        proximoVencimento: novoCalc.proximoVencimento,
-        atualizadoEm: serverTimestamp(),
-      });
-
-      tx.update(solRef, {
-        status: 'concluida',
-        usada: true,
-        lancamentoId,
-        concluidaPor: params.uid,
-        concluidaEm: serverTimestamp(),
-      });
-
-      tx.set(doc(db, 'auditoria', makeDocId('aud')), {
-        comercioId: params.comercioId,
-        quem: params.uid,
-        acao: 'compra_excecao',
-        detalhes: `Compra ${numeroLancamento} de ${valorCompra} centavos para ${clienteNome} concluída com autorização ${params.solicitacaoId}.`.slice(
-          0,
-          300
-        ),
-        quando: serverTimestamp(),
-      });
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'lancamentos', lancamentoId), {
+      comercioId: params.comercioId,
+      clienteId: params.clienteId,
+      numero: numeroLancamento,
+      tipo: 'compra',
+      valor: valorCompra,
+      forma: 'fiado',
+      itens: (params.itens ?? String(sol.itens ?? '')).trim().slice(0, 240),
+      vencimento: vencimentoStr,
+      valorEmAberto: valorEmAbertoCompra,
+      autorizadoExcecaoPor: donoUid,
+      estornoDe: '',
+      justificativa: '',
+      idempotencyKey: idem,
+      criadoPor: params.uid,
+      criadoEm: serverTimestamp(),
     });
+
+    const numeroSeq = Number.parseInt(numeroLancamento.split('-')[1] || '1', 10);
+    batch.update(comRef, {
+      ultimoNumeroLancamento: numeroSeq,
+    });
+
+    batch.update(cliRef, {
+      saldoDevedor: novoCalc.saldoDevedor,
+      valorVencido: novoCalc.valorVencido,
+      valorAVencer: novoCalc.valorAVencer,
+      proximoVencimento: novoCalc.proximoVencimento,
+      atualizadoEm: serverTimestamp(),
+    });
+
+    batch.update(solRef, {
+      status: 'concluida',
+      usada: true,
+      lancamentoId,
+      concluidaPor: params.uid,
+      concluidaEm: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+      comercioId: params.comercioId,
+      quem: params.uid,
+      acao: 'compra_excecao',
+      detalhes: `Compra ${numeroLancamento} de ${valorCompra} centavos para ${clienteNome} concluída com autorização ${params.solicitacaoId}.`.slice(
+        0,
+        300
+      ),
+      quando: serverTimestamp(),
+    });
+
+    await batch.commit();
   } catch (err) {
     if (
       err instanceof Error &&
       (err.message.includes('autoriza') ||
         err.message.includes('Cliente') ||
         err.message.includes('Solicitação') ||
-        err.message.includes('confere'))
+        err.message.includes('confere') ||
+        err.message.includes('Comércio'))
     ) {
       throw err;
     }
