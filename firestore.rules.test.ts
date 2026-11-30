@@ -126,4 +126,18 @@ describe('Firestore Rules Static Security Assertions (Dirty Dozen)', () => {
     expect(rules).toContain("match /produtos/{produtoId}");
     expect(rules).toContain("affectedKeys().hasOnly([\n          'nome', 'valorCentavos', 'ativo', 'atualizadoEm'\n        ])");
   });
+
+  it('19. Enforces Dono-only PIN-backed approval, attendant own-request isolation, and single-use purchase binding on solicitacoesAutorizacao', () => {
+    expect(rules).toContain("function isValidSolicitacaoAutorizacao(data)");
+    expect(rules).toContain("match /solicitacoesAutorizacao/{solicitacaoId}");
+    expect(rules).toContain("resource.data.atendenteUid == request.auth.uid");
+    expect(rules).toContain("incoming().status in ['aprovada', 'recusada']");
+    expect(rules).toContain("isDono(existing().comercioId)");
+    expect(rules).toContain("existing().status == 'aprovada'");
+    expect(rules).toContain("existing().usada == false");
+    expect(rules).toContain("incoming().status == 'concluida'");
+    expect(rules).toContain("incoming().usada == true");
+    expect(rules).toContain("existsAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId))");
+    expect(rules).toContain("getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data.autorizadoExcecaoPor == existing().donoUid");
+  });
 });

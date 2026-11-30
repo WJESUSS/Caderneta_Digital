@@ -5,31 +5,43 @@ import {
   ArrowLeft,
   BookmarkPlus,
   Check,
+  CheckCircle2,
+  Clock,
   Delete,
   ListPlus,
+  MessageCircle,
   Minus,
   Package,
   Pencil,
   Plus,
   Search,
+  ShieldAlert,
   Trash2,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
+  buildWhatsAppUrl,
+  calcularExcedenteLimite,
   formatCentavos,
   formatWhatsAppDisplay,
+  gerarMensagemWhatsAppSolicitacaoAutorizacao,
   motivoBloqueioWhatsApp,
   parseBRLToCentavos,
   podeEnviarWhatsApp,
   validarCompra,
   type Produto,
+  type SolicitacaoAutorizacao,
 } from '../lib/businessRules';
 import {
   cadastrarProduto,
   cadastrarProdutosEmLote,
+  concluirCompraComAutorizacao,
+  criarSolicitacaoAutorizacao,
   desativarProduto,
   editarProduto,
+  observarSolicitacaoAutorizacaoPorId,
   registrarCompra,
 } from '../lib/firestoreService';
 import { enqueueOfflineLancamento, generateIdempotencyKey } from '../lib/offlineQueue';
@@ -57,10 +69,12 @@ interface SugestaoRascunho {
 }
 
 export const NovaCompraPage: React.FC = () => {
-  const { clientes, produtos, comercio, usuario, refreshOfflineQueueCount } = useAuth();
+  const { clientes, produtos, comercio, usuario, solicitacoesAutorizacao, refreshOfflineQueueCount } =
+    useAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isOnline = useOnlineStatus();
+  const isDono = usuario?.perfil === 'dono';
 
   const initialClientId = searchParams.get('clienteId') || '';
   const [clienteId, setClienteId] = useState(initialClientId);
@@ -97,6 +111,10 @@ export const NovaCompraPage: React.FC = () => {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [bloqueioLimiteAberto, setBloqueioLimiteAberto] = useState(false);
+  const [solicitandoAuth, setSolicitandoAuth] = useState(false);
+  const [solicitacaoIdAtiva, setSolicitacaoIdAtiva] = useState<string | null>(null);
+  const [solicitacaoAtiva, setSolicitacaoAtiva] = useState<SolicitacaoAutorizacao | null>(null);
   const [concluido, setConcluido] = useState<ComprovanteDados | null>(null);
 
   const clientesAtivos = useMemo(() => {
@@ -182,6 +200,55 @@ export const NovaCompraPage: React.FC = () => {
       false
     );
   }, [clienteSelecionado, valorCentavos]);
+
+  const excedenteInfo = useMemo(() => {
+    if (!clienteSelecionado) return null;
+    return calcularExcedenteLimite(
+      clienteSelecionado.saldoDevedor,
+      valorCentavos,
+      clienteSelecionado.limiteCredito
+    );
+  }, [clienteSelecionado, valorCentavos]);
+
+  useEffect(() => {
+    if (!solicitacaoIdAtiva) {
+      setSolicitacaoAtiva(null);
+      return;
+    }
+    return observarSolicitacaoAutorizacaoPorId(
+      solicitacaoIdAtiva,
+      setSolicitacaoAtiva,
+      (err) => {
+        console.warn('Aviso ao acompanhar solicitação:', err);
+      }
+    );
+  }, [solicitacaoIdAtiva]);
+
+  // Se já existe solicitação correspondente para este cliente e valor exato, vincula automaticamente
+  const solicitacaoCorrespondente = useMemo(() => {
+    if (!clienteSelecionado || valorCentavos <= 0) return null;
+    if (
+      solicitacaoAtiva &&
+      solicitacaoAtiva.clienteId === clienteSelecionado.id &&
+      solicitacaoAtiva.valorCompra === valorCentavos &&
+      !solicitacaoAtiva.usada
+    ) {
+      return solicitacaoAtiva;
+    }
+    return (
+      solicitacoesAutorizacao.find(
+        (s) =>
+          s.clienteId === clienteSelecionado.id &&
+          s.valorCompra === valorCentavos &&
+          !s.usada &&
+          (s.status === 'aprovada' || s.status === 'pendente')
+      ) || null
+    );
+  }, [clienteSelecionado, valorCentavos, solicitacaoAtiva, solicitacoesAutorizacao]);
+
+  useEffect(() => {
+    setBloqueioLimiteAberto(false);
+  }, [clienteId, valorCentavos]);
 
   const appendDigit = (d: string) => {
     setErro(null);
@@ -494,6 +561,9 @@ export const NovaCompraPage: React.FC = () => {
     setBuscaProduto('');
     setMsgProduto(null);
     setErroProduto(null);
+    setBloqueioLimiteAberto(false);
+    setSolicitacaoIdAtiva(null);
+    setSolicitacaoAtiva(null);
     setClienteId('');
   };
 
@@ -666,6 +736,125 @@ export const NovaCompraPage: React.FC = () => {
     }
   };
 
+  const executarCompraComAutorizacao = async (solicitacaoId: string) => {
+    if (!comercio || !usuario || !clienteSelecionado) return;
+    setErro(null);
+    setSalvando(true);
+    const idempotencyKey = generateIdempotencyKey('cmp');
+    const agora = new Date();
+    const itensLimpos = (itens.trim() || resumoAutomaticoItens).slice(0, 240);
+    const itensDetalhadosComprovante: ItemComprovante[] | undefined =
+      !itensEditadoManualmente && itensCombinadosParaResumo.length > 0
+        ? [
+            ...itensCombinadosParaResumo.map((item, idx) => {
+              const usarTecladoComoSubtotal =
+                itensCombinadosParaResumo.length === 1 &&
+                idx === 0 &&
+                item.valorUnitarioCentavos <= 0 &&
+                valorTecladoCentavos > 0 &&
+                item.quantidade === 1;
+              const unitario = usarTecladoComoSubtotal
+                ? valorTecladoCentavos
+                : item.valorUnitarioCentavos;
+              return {
+                nome: item.nome,
+                quantidade: item.quantidade,
+                valorUnitarioCentavos: unitario > 0 ? unitario : undefined,
+                subtotalCentavos:
+                  unitario > 0 ? calcularSubtotalItem(unitario, item.quantidade) : undefined,
+              };
+            }),
+            ...(valorTecladoCentavos > 0 &&
+            itensCombinadosParaResumo.some((item) => item.valorUnitarioCentavos > 0)
+              ? [
+                  {
+                    nome: 'Valor avulso',
+                    quantidade: 1,
+                    valorUnitarioCentavos: valorTecladoCentavos,
+                    subtotalCentavos: valorTecladoCentavos,
+                  },
+                ]
+              : []),
+          ]
+        : undefined;
+
+    try {
+      const res = await concluirCompraComAutorizacao({
+        solicitacaoId,
+        comercioId: comercio.id,
+        comercioNome: comercio.nome.trim(),
+        clienteId: clienteSelecionado.id,
+        valorCentavos,
+        itens: itensLimpos,
+        uid: usuario.uid,
+        idempotencyKey,
+      });
+
+      setBloqueioLimiteAberto(false);
+      setSolicitacaoIdAtiva(null);
+      setSolicitacaoAtiva(null);
+      setConcluido({
+        tipo: 'compra',
+        comercioNome: comercio.nome.trim(),
+        clienteNome: clienteSelecionado.nome,
+        clienteWhatsapp: clienteSelecionado.whatsapp,
+        saldoAnterior: res.saldoAnterior,
+        valor: valorCentavos,
+        novoSaldo: res.novoSaldo,
+        limiteCredito: res.limiteCredito,
+        forma: 'fiado',
+        formaLabel: 'Fiado (autorizada pelo dono)',
+        itens: itensLimpos || undefined,
+        itensDetalhados: itensDetalhadosComprovante,
+        dataHora: agora,
+        lancamentoId: res.lancamentoId,
+        numero: res.numero,
+        registradoPorNome: usuario.nome,
+        offline: false,
+        podeEnviarWhatsApp: podeEnviarWhatsApp(clienteSelecionado),
+        motivoBloqueioWhatsApp: motivoBloqueioWhatsApp(clienteSelecionado),
+      });
+    } catch (err) {
+      setErro(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível concluir a compra com a autorização.'
+      );
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const handleSolicitarAutorizacaoDono = async () => {
+    if (!comercio || !usuario || !clienteSelecionado) return;
+    if (!isOnline) {
+      setErro('Sem internet: conecte-se para enviar a solicitação de autorização ao dono.');
+      return;
+    }
+    setErro(null);
+    setSolicitandoAuth(true);
+    try {
+      const itensLimpos = (itens.trim() || resumoAutomaticoItens).slice(0, 240);
+      const { solicitacaoId } = await criarSolicitacaoAutorizacao({
+        comercioId: comercio.id,
+        clienteId: clienteSelecionado.id,
+        clienteNome: clienteSelecionado.nome,
+        valorCompraCentavos: valorCentavos,
+        itens: itensLimpos,
+        atendenteUid: usuario.uid,
+        atendenteNome: usuario.nome,
+      });
+      setSolicitacaoIdAtiva(solicitacaoId);
+      setBloqueioLimiteAberto(false);
+    } catch (err) {
+      setErro(
+        err instanceof Error ? err.message : 'Não foi possível registrar a solicitação.'
+      );
+    } finally {
+      setSolicitandoAuth(false);
+    }
+  };
+
   const handleConfirmar = async () => {
     if (!clienteSelecionado || valorCentavos <= 0) {
       setErro('Informe um valor maior que R$ 0,00.');
@@ -678,7 +867,16 @@ export const NovaCompraPage: React.FC = () => {
       false
     );
     if (!check.permitida && check.exigePinDono) {
-      setPinModalOpen(true);
+      if (isDono) {
+        setPinModalOpen(true);
+        return;
+      }
+      if (solicitacaoCorrespondente?.status === 'aprovada' && !solicitacaoCorrespondente.usada) {
+        await executarCompraComAutorizacao(solicitacaoCorrespondente.id);
+        return;
+      }
+      setErro(null);
+      setBloqueioLimiteAberto(true);
       return;
     }
     await executarCompra();
@@ -1437,7 +1635,9 @@ export const NovaCompraPage: React.FC = () => {
                   {validacao.exigePinDono ? (
                     <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
                       <AlertTriangle className="h-4 w-4" />
-                      Acima do limite (pede PIN do Dono)
+                      {isDono
+                        ? 'Acima do limite (pede PIN do Dono)'
+                        : 'Acima do limite (requer autorização do dono)'}
                     </span>
                   ) : (
                     <span className="font-semibold text-teal-800">Dentro do limite</span>
@@ -1540,23 +1740,208 @@ export const NovaCompraPage: React.FC = () => {
               </p>
             )}
 
+            {/* Bloqueio de compra acima do limite para atendente */}
+            {!isDono &&
+              bloqueioLimiteAberto &&
+              validacao?.exigePinDono &&
+              excedenteInfo &&
+              !solicitacaoCorrespondente && (
+                <div
+                  className="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-3"
+                  role="alertdialog"
+                  aria-labelledby="bloqueio-limite-titulo"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert className="h-5 w-5 text-amber-800 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p id="bloqueio-limite-titulo" className="text-sm font-bold text-amber-950">
+                        Limite de crédito insuficiente. Deseja solicitar autorização ao responsável pelo mercado?
+                      </p>
+                      <p className="text-xs text-amber-900">
+                        Limite disponível:{' '}
+                        <strong className="font-mono-nums">
+                          {formatCentavos(excedenteInfo.limiteDisponivel)}
+                        </strong>{' '}
+                        · Excedente:{' '}
+                        <strong className="font-mono-nums text-red-800">
+                          {formatCentavos(excedenteInfo.excedente)}
+                        </strong>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBloqueioLimiteAberto(false)}
+                      className="min-h-[44px] flex-1 rounded-xl border border-[#D4D4CE] bg-white px-3.5 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
+                    >
+                      Voltar e editar compra
+                    </button>
+                    <button
+                      type="button"
+                      disabled={solicitandoAuth}
+                      onClick={() => void handleSolicitarAutorizacaoDono()}
+                      className="min-h-[44px] flex-1 rounded-xl bg-amber-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                    >
+                      {solicitandoAuth ? 'Enviando...' : 'Solicitar autorização ao dono'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            {/* Status da solicitação ativa para esta compra (atendente) */}
+            {!isDono && solicitacaoCorrespondente && (
+              <div
+                className={`rounded-2xl border p-4 space-y-3 ${
+                  solicitacaoCorrespondente.status === 'aprovada'
+                    ? 'border-teal-300 bg-teal-50/70'
+                    : solicitacaoCorrespondente.status === 'recusada'
+                    ? 'border-red-300 bg-red-50'
+                    : 'border-amber-300 bg-amber-50'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {solicitacaoCorrespondente.status === 'aprovada' && (
+                      <CheckCircle2 className="h-5 w-5 text-teal-700 shrink-0" />
+                    )}
+                    {solicitacaoCorrespondente.status === 'pendente' && (
+                      <Clock className="h-5 w-5 text-amber-800 shrink-0" />
+                    )}
+                    {solicitacaoCorrespondente.status === 'recusada' && (
+                      <XCircle className="h-5 w-5 text-red-700 shrink-0" />
+                    )}
+                    <span className="text-sm font-bold text-[#14211E]">
+                      {solicitacaoCorrespondente.status === 'pendente'
+                        ? 'Aguardando autorização'
+                        : solicitacaoCorrespondente.status === 'aprovada'
+                        ? 'Autorizada pelo dono'
+                        : 'Solicitação recusada pelo dono'}
+                    </span>
+                  </div>
+                  <Link
+                    to="/autorizacoes"
+                    className="text-xs font-semibold text-teal-800 hover:underline whitespace-nowrap"
+                  >
+                    Ver solicitações
+                  </Link>
+                </div>
+
+                <div className="text-xs text-slate-700 space-y-1">
+                  <p>
+                    Cliente: <strong>{solicitacaoCorrespondente.clienteNome}</strong> · Compra:{' '}
+                    <strong className="font-mono-nums">
+                      {formatCentavos(solicitacaoCorrespondente.valorCompra)}
+                    </strong>
+                  </p>
+                  <p>
+                    Limite disponível:{' '}
+                    <strong className="font-mono-nums">
+                      {formatCentavos(solicitacaoCorrespondente.limiteDisponivel)}
+                    </strong>{' '}
+                    · Excedente:{' '}
+                    <strong className="font-mono-nums text-red-800">
+                      {formatCentavos(solicitacaoCorrespondente.excedente)}
+                    </strong>
+                  </p>
+                  <p>
+                    Atendente: <strong>{solicitacaoCorrespondente.atendenteNome}</strong> ·{' '}
+                    <span className="font-mono-nums">
+                      {solicitacaoCorrespondente.criadoEm.toLocaleString('pt-BR', {
+                        timeZone: 'America/Bahia',
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </span>
+                  </p>
+                  {solicitacaoCorrespondente.motivoRecusa && (
+                    <p className="text-red-800 font-medium">
+                      Motivo: {solicitacaoCorrespondente.motivoRecusa}
+                    </p>
+                  )}
+                </div>
+
+                {solicitacaoCorrespondente.status === 'pendente' && (
+                  <div className="space-y-2">
+                    {Boolean((comercio?.whatsappContato || '').trim()) && (
+                      <a
+                        href={buildWhatsAppUrl(
+                          comercio?.whatsappContato || '',
+                          gerarMensagemWhatsAppSolicitacaoAutorizacao({
+                            clienteNome: solicitacaoCorrespondente.clienteNome,
+                            valorCompraCentavos: solicitacaoCorrespondente.valorCompra,
+                            limiteDisponivelCentavos: solicitacaoCorrespondente.limiteDisponivel,
+                            excedenteCentavos: solicitacaoCorrespondente.excedente,
+                          })
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#166534]"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        <span>Avisar o dono</span>
+                      </a>
+                    )}
+                    <p className="text-[11px] text-slate-600">
+                      O WhatsApp serve apenas como aviso. A liberação oficial ocorre aqui no sistema após o dono confirmar o PIN.
+                    </p>
+                  </div>
+                )}
+
+                {solicitacaoCorrespondente.status === 'aprovada' && (
+                  <button
+                    type="button"
+                    disabled={salvando}
+                    onClick={() => void executarCompraComAutorizacao(solicitacaoCorrespondente.id)}
+                    className="min-h-[48px] w-full rounded-xl bg-teal-700 px-4 py-2.5 text-base font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                  >
+                    {salvando ? 'Finalizando...' : 'Finalizar compra autorizada'}
+                  </button>
+                )}
+
+                {solicitacaoCorrespondente.status === 'recusada' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSolicitacaoIdAtiva(null);
+                      setSolicitacaoAtiva(null);
+                      setBloqueioLimiteAberto(false);
+                    }}
+                    className="min-h-[44px] w-full rounded-xl border border-[#D4D4CE] bg-white px-4 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
+                  >
+                    Voltar e editar compra
+                  </button>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
-              disabled={salvando || valorCentavos <= 0}
+              disabled={
+                salvando ||
+                valorCentavos <= 0 ||
+                (!isDono && solicitacaoCorrespondente?.status === 'pendente')
+              }
               onClick={handleConfirmar}
               className="min-h-[56px] w-full rounded-2xl bg-teal-700 px-6 py-4 text-lg font-bold text-white hover:bg-teal-800 disabled:opacity-50"
             >
               {salvando
                 ? 'Registrando...'
                 : validacao?.exigePinDono
-                ? 'Liberar com PIN do Dono'
+                ? isDono
+                  ? 'Liberar com PIN do Dono'
+                  : solicitacaoCorrespondente?.status === 'aprovada'
+                  ? 'Finalizar compra autorizada'
+                  : solicitacaoCorrespondente?.status === 'pendente'
+                  ? 'Aguardando autorização do dono'
+                  : 'Solicitar autorização ao dono'
                 : 'Confirmar compra'}
             </button>
           </div>
         </div>
       )}
 
-      {comercio && clienteSelecionado && (
+      {isDono && comercio && clienteSelecionado && (
         <PinModal
           open={pinModalOpen}
           comercio={comercio}

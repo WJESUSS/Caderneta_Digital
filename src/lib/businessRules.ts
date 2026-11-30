@@ -124,6 +124,34 @@ export interface Produto {
   atualizadoEm: Date;
 }
 
+export type StatusSolicitacaoAutorizacao = 'pendente' | 'aprovada' | 'recusada' | 'concluida';
+
+export interface SolicitacaoAutorizacao {
+  id: string;
+  comercioId: string;
+  clienteId: string;
+  clienteNome: string;
+  valorCompra: number;
+  limiteCredito: number;
+  saldoDevedorAtual: number;
+  limiteDisponivel: number;
+  excedente: number;
+  itens: string;
+  atendenteUid: string;
+  atendenteNome: string;
+  status: StatusSolicitacaoAutorizacao;
+  usada: boolean;
+  criadoEm: Date;
+  donoUid?: string;
+  donoNome?: string;
+  decididoEm?: Date | null;
+  motivoRecusa?: string;
+  lancamentoId?: string;
+  concluidaPor?: string;
+  concluidaEm?: Date | null;
+  tokenValidacaoServer?: string;
+}
+
 export interface LancamentoResumoPublico {
   id: string;
   numero?: string;
@@ -671,3 +699,40 @@ export function avaliarPrazoSolicitacao(
   }
   return { situacao: 'no_prazo', diasRestantes };
 }
+
+export function calcularExcedenteLimite(
+  saldoDevedorAtual: number,
+  valorCompra: number,
+  limiteCredito: number
+): { limiteDisponivel: number; excedente: number; novoSaldo: number } {
+  const saldoSeguro = Math.max(0, Math.round(saldoDevedorAtual));
+  const compraSegura = Math.max(0, Math.round(valorCompra));
+  const limiteSeguro = Math.max(0, Math.round(limiteCredito));
+  const limiteDisponivel = Math.max(0, limiteSeguro - saldoSeguro);
+  const novoSaldo = saldoSeguro + compraSegura;
+  const excedente = Math.max(0, compraSegura - limiteDisponivel);
+  return {
+    limiteDisponivel,
+    excedente,
+    novoSaldo,
+  };
+}
+
+export function gerarMensagemWhatsAppSolicitacaoAutorizacao(params: {
+  clienteNome: string;
+  valorCompraCentavos: number;
+  limiteDisponivelCentavos: number;
+  excedenteCentavos: number;
+}): string {
+  return [
+    'Olá! A atendente está solicitando autorização para uma compra acima do limite de crédito.',
+    '',
+    `Cliente: ${params.clienteNome}`,
+    `Valor da compra: ${formatCentavos(params.valorCompraCentavos)}`,
+    `Limite disponível: ${formatCentavos(params.limiteDisponivelCentavos)}`,
+    `Valor excedente: ${formatCentavos(params.excedenteCentavos)}`,
+    '',
+    'Acesse sua Caderneta Digital para aprovar ou recusar a solicitação.',
+  ].join('\n');
+}
+

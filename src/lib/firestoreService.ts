@@ -21,9 +21,10 @@ import {
   signInWithEmailAndPassword,
   type UserCredential,
 } from 'firebase/auth';
-import { createSecondaryAuthApp, db, handleFirestoreError, OperationType } from './firebase';
+import { auth, createSecondaryAuthApp, db, handleFirestoreError, OperationType } from './firebase';
 import {
   calcularDataPrazoSolicitacao,
+  calcularExcedenteLimite,
   calcularVencimentoCompra,
   formatarNumeroLancamento,
   formatCentavos,
@@ -42,7 +43,9 @@ import {
   type LinkConsulta,
   type Produto,
   type ResumoPublicoCliente,
+  type SolicitacaoAutorizacao,
   type SolicitacaoTitular,
+  type StatusSolicitacaoAutorizacao,
   type TipoSolicitacaoTitular,
   type Usuario,
 } from './businessRules';
@@ -53,7 +56,6 @@ import {
   generateRandomTokenHex,
   hashPin,
   sha256Hex,
-  verifyPin,
 } from './crypto';
 import { generateIdempotencyKey } from './offlineQueue';
 import {
@@ -2021,47 +2023,619 @@ export async function estornarLancamento(params: {
   };
 }
 
+async function getRequiredIdToken(): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Sessão expirada. Entre novamente para continuar.');
+  }
+  return user.getIdToken();
+}
+
 export async function verificarPinDono(comercio: Comercio, pinInput: string): Promise<string> {
   if (!comercio.pinHash || !comercio.pinSalt) {
     throw new Error('O Dono ainda não configurou o PIN de 4 dígitos em Configurações.');
-  }
-  const agora = Date.now();
-  if (comercio.pinBloqueadoAte.getTime() > agora) {
-    throw new Error('PIN temporariamente bloqueado por excesso de tentativas. Aguarde 15 minutos.');
   }
   if (!/^\d{4}$/.test(pinInput)) {
     throw new Error('Digite o PIN com exatamente 4 números.');
   }
 
-  const ok = await verifyPin(pinInput, comercio.pinSalt, comercio.pinHash);
-  const comRef = doc(db, 'comercios', comercio.id);
+  const idToken = await getRequiredIdToken();
+  let res: Response;
+  try {
+    res = await fetch('/api/autorizacoes/validar-pin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        comercioId: comercio.id,
+        pin: pinInput,
+      }),
+    });
+  } catch {
+    throw new Error('Sem conexão com o servidor para validar o PIN com segurança.');
+  }
 
-  if (!ok) {
-    const novasTentativas = Math.min(5, comercio.pinTentativasErradas + 1);
-    const bloqueio = novasTentativas >= 5 ? Timestamp.fromMillis(agora + 15 * 60 * 1000) : Timestamp.fromMillis(0);
-    await writeBatch(db)
-      .update(comRef, {
-        pinTentativasErradas: novasTentativas,
-        pinBloqueadoAte: bloqueio,
-      })
-      .commit();
-    throw new Error(
-      novasTentativas >= 5
-        ? 'PIN incorreto 5 vezes. Bloqueado por 15 minutos.'
-        : `PIN incorreto (${novasTentativas}/5 tentativas).`
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    donoUid?: string;
+    erro?: string;
+  };
+  if (!res.ok || !body.ok || !body.donoUid) {
+    throw new Error(body.erro || 'Não foi possível validar o PIN.');
+  }
+  return body.donoUid;
+}
+
+function mapSolicitacaoAutorizacaoDoc(
+  id: string,
+  d: DocumentData
+): SolicitacaoAutorizacao {
+  const rawStatus = String(d.status ?? 'pendente');
+  const status: StatusSolicitacaoAutorizacao =
+    rawStatus === 'aprovada' || rawStatus === 'recusada' || rawStatus === 'concluida'
+      ? rawStatus
+      : 'pendente';
+  return {
+    id,
+    comercioId: String(d.comercioId ?? ''),
+    clienteId: String(d.clienteId ?? ''),
+    clienteNome: String(d.clienteNome ?? ''),
+    valorCompra: Number(d.valorCompra ?? 0),
+    limiteCredito: Number(d.limiteCredito ?? 0),
+    saldoDevedorAtual: Number(d.saldoDevedorAtual ?? 0),
+    limiteDisponivel: Number(d.limiteDisponivel ?? 0),
+    excedente: Number(d.excedente ?? 0),
+    itens: String(d.itens ?? ''),
+    atendenteUid: String(d.atendenteUid ?? ''),
+    atendenteNome: String(d.atendenteNome ?? ''),
+    status,
+    usada: Boolean(d.usada),
+    criadoEm: toDate(d.criadoEm),
+    donoUid: d.donoUid ? String(d.donoUid) : undefined,
+    donoNome: d.donoNome ? String(d.donoNome) : undefined,
+    decididoEm: d.decididoEm ? toDate(d.decididoEm) : null,
+    motivoRecusa: d.motivoRecusa ? String(d.motivoRecusa) : undefined,
+    lancamentoId: d.lancamentoId ? String(d.lancamentoId) : undefined,
+    concluidaPor: d.concluidaPor ? String(d.concluidaPor) : undefined,
+    concluidaEm: d.concluidaEm ? toDate(d.concluidaEm) : null,
+    tokenValidacaoServer: d.tokenValidacaoServer ? String(d.tokenValidacaoServer) : undefined,
+  };
+}
+
+export function observarSolicitacoesAutorizacao(
+  comercioId: string,
+  perfil: Usuario['perfil'],
+  uid: string,
+  onData: (solicitacoes: SolicitacaoAutorizacao[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q =
+    perfil === 'dono'
+      ? query(collection(db, 'solicitacoesAutorizacao'), where('comercioId', '==', comercioId))
+      : query(
+          collection(db, 'solicitacoesAutorizacao'),
+          where('comercioId', '==', comercioId),
+          where('atendenteUid', '==', uid)
+        );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => mapSolicitacaoAutorizacaoDoc(docSnap.id, docSnap.data()))
+        .sort((a, b) => b.criadoEm.getTime() - a.criadoEm.getTime());
+      onData(list);
+    },
+    (err) => {
+      if (onError) {
+        onError(err);
+      } else {
+        handleFirestoreError(err, OperationType.LIST, 'solicitacoesAutorizacao');
+      }
+    }
+  );
+}
+
+export function observarSolicitacaoAutorizacaoPorId(
+  solicitacaoId: string,
+  onData: (solicitacao: SolicitacaoAutorizacao | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'solicitacoesAutorizacao', solicitacaoId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapSolicitacaoAutorizacaoDoc(snap.id, snap.data()));
+    },
+    (err) => {
+      if (onError) {
+        onError(err);
+      } else {
+        handleFirestoreError(err, OperationType.GET, `solicitacoesAutorizacao/${solicitacaoId}`);
+      }
+    }
+  );
+}
+
+export async function criarSolicitacaoAutorizacao(params: {
+  comercioId: string;
+  clienteId: string;
+  clienteNome: string;
+  valorCompraCentavos: number;
+  itens?: string;
+  atendenteUid: string;
+  atendenteNome: string;
+}): Promise<{ solicitacaoId: string; jaExistia: boolean }> {
+  const valorCompra = Math.round(params.valorCompraCentavos);
+  if (!Number.isInteger(valorCompra) || valorCompra <= 0 || valorCompra > 100_000_000) {
+    throw new Error('Informe um valor válido maior que R$ 0,00.');
+  }
+
+  // Evita solicitações duplicadas para o mesmo cliente e valor enquanto houver pendente ou aprovada não usada
+  try {
+    const existingSnap = await getDocs(
+      query(
+        collection(db, 'solicitacoesAutorizacao'),
+        where('comercioId', '==', params.comercioId),
+        where('atendenteUid', '==', params.atendenteUid)
+      )
     );
+    const ativa = existingSnap.docs.find((d) => {
+      const data = d.data();
+      return (
+        data.clienteId === params.clienteId &&
+        Number(data.valorCompra) === valorCompra &&
+        data.usada !== true &&
+        (data.status === 'pendente' || data.status === 'aprovada')
+      );
+    });
+    if (ativa) {
+      return { solicitacaoId: ativa.id, jaExistia: true };
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'solicitacoesAutorizacao');
   }
 
-  if (comercio.pinTentativasErradas > 0) {
-    await writeBatch(db)
-      .update(comRef, {
-        pinTentativasErradas: 0,
-        pinBloqueadoAte: Timestamp.fromMillis(0),
-      })
-      .commit();
+  const cliSnap = await getDoc(doc(db, 'clientes', params.clienteId));
+  if (!cliSnap.exists() || cliSnap.data().comercioId !== params.comercioId) {
+    throw new Error('Cliente não encontrado neste comércio.');
+  }
+  const cliData = cliSnap.data();
+  if (!cliData.ativo || cliData.anonimizado) {
+    throw new Error('Cliente inativo ou anonimizado.');
   }
 
-  return comercio.donoUid;
+  const existingLancamentos = await fetchClientLancamentos(params.comercioId, params.clienteId);
+  const baseCalc: LancamentoCalcInput[] = existingLancamentos.map((l) => ({
+    id: l.id,
+    tipo: l.tipo,
+    valor: l.valor,
+    vencimento: l.vencimento,
+    estornoDe: l.estornoDe,
+    criadoEmMs: l.criadoEmMs,
+  }));
+  const carteiraAtual = recalcularCarteiraCliente(baseCalc, getBahiaDateString());
+  const limiteCredito = Math.max(0, Math.round(Number(cliData.limiteCredito ?? 0)));
+  const { limiteDisponivel, excedente } = calcularExcedenteLimite(
+    carteiraAtual.saldoDevedor,
+    valorCompra,
+    limiteCredito
+  );
+
+  if (excedente <= 0) {
+    throw new Error('Esta compra está dentro do limite disponível do cliente.');
+  }
+
+  const clienteNomeLimpo = (String(cliData.nome || params.clienteNome).trim() || 'Cliente').slice(0, 100);
+  const clienteNomeFinal = clienteNomeLimpo.length >= 2 ? clienteNomeLimpo : 'Cliente';
+  const atendenteNomeLimpo = (params.atendenteNome.trim() || 'Atendente').slice(0, 80);
+  const atendenteNomeFinal = atendenteNomeLimpo.length >= 2 ? atendenteNomeLimpo : 'Atendente';
+  const itensLimpos = (params.itens || '').trim().slice(0, 240);
+
+  const solicitacaoId = makeDocId('aut');
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'solicitacoesAutorizacao', solicitacaoId), {
+    comercioId: params.comercioId,
+    clienteId: params.clienteId,
+    clienteNome: clienteNomeFinal,
+    valorCompra,
+    limiteCredito,
+    saldoDevedorAtual: carteiraAtual.saldoDevedor,
+    limiteDisponivel,
+    excedente,
+    itens: itensLimpos,
+    atendenteUid: params.atendenteUid,
+    atendenteNome: atendenteNomeFinal,
+    status: 'pendente',
+    usada: false,
+    criadoEm: serverTimestamp(),
+  });
+  batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+    comercioId: params.comercioId,
+    quem: params.atendenteUid,
+    acao: 'autorizacao_limite_solicitada',
+    detalhes: `${atendenteNomeFinal} solicitou autorização para ${clienteNomeFinal} (${formatCentavos(
+      valorCompra
+    )}, excedente ${formatCentavos(excedente)}).`.slice(0, 300),
+    quando: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { solicitacaoId, jaExistia: false };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `solicitacoesAutorizacao/${solicitacaoId}`);
+  }
+}
+
+export async function aprovarSolicitacaoAutorizacao(params: {
+  solicitacaoId: string;
+  comercioId: string;
+  clienteId: string;
+  clienteNome: string;
+  valorCompraCentavos: number;
+  pin4: string;
+  donoNome: string;
+  uid: string;
+}): Promise<void> {
+  if (!/^\d{4}$/.test(params.pin4)) {
+    throw new Error('Digite o PIN de autorização com exatamente 4 números.');
+  }
+
+  const idToken = await getRequiredIdToken();
+  let res: Response;
+  try {
+    res = await fetch('/api/autorizacoes/validar-pin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        comercioId: params.comercioId,
+        pin: params.pin4,
+        solicitacaoId: params.solicitacaoId,
+        clienteId: params.clienteId,
+        valorCompra: params.valorCompraCentavos,
+      }),
+    });
+  } catch {
+    throw new Error('Sem conexão com o servidor para validar o PIN do proprietário.');
+  }
+
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    donoUid?: string;
+    tokenValidacaoServer?: string;
+    erro?: string;
+  };
+  if (!res.ok || !body.ok || !body.donoUid || !body.tokenValidacaoServer) {
+    throw new Error(body.erro || 'PIN incorreto ou autorização negada pelo servidor.');
+  }
+  if (body.donoUid !== params.uid) {
+    throw new Error('Somente o proprietário do mercado pode aprovar esta solicitação.');
+  }
+
+  const donoNomeLimpo = (params.donoNome.trim() || 'Proprietário').slice(0, 80);
+  const donoNomeFinal = donoNomeLimpo.length >= 2 ? donoNomeLimpo : 'Proprietário';
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'solicitacoesAutorizacao', params.solicitacaoId), {
+    status: 'aprovada',
+    donoUid: body.donoUid,
+    donoNome: donoNomeFinal,
+    decididoEm: serverTimestamp(),
+    motivoRecusa: '',
+    tokenValidacaoServer: body.tokenValidacaoServer,
+  });
+  batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+    comercioId: params.comercioId,
+    quem: body.donoUid,
+    acao: 'autorizacao_limite_aprovada',
+    detalhes: `Autorização ${params.solicitacaoId} aprovada por ${donoNomeFinal} para ${params.clienteNome} (${formatCentavos(
+      params.valorCompraCentavos
+    )}).`.slice(0, 300),
+    quando: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `solicitacoesAutorizacao/${params.solicitacaoId}`);
+  }
+}
+
+export async function recusarSolicitacaoAutorizacao(params: {
+  solicitacaoId: string;
+  comercioId: string;
+  clienteNome: string;
+  valorCompraCentavos: number;
+  motivoRecusa?: string;
+  donoNome: string;
+  uid: string;
+}): Promise<void> {
+  const donoNomeLimpo = (params.donoNome.trim() || 'Proprietário').slice(0, 80);
+  const donoNomeFinal = donoNomeLimpo.length >= 2 ? donoNomeLimpo : 'Proprietário';
+  const motivoLimpo = (params.motivoRecusa || '').trim().slice(0, 300);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'solicitacoesAutorizacao', params.solicitacaoId), {
+    status: 'recusada',
+    donoUid: params.uid,
+    donoNome: donoNomeFinal,
+    decididoEm: serverTimestamp(),
+    motivoRecusa: motivoLimpo,
+  });
+  batch.set(doc(db, 'auditoria', makeDocId('aud')), {
+    comercioId: params.comercioId,
+    quem: params.uid,
+    acao: 'autorizacao_limite_recusada',
+    detalhes: `Solicitação ${params.solicitacaoId} de ${params.clienteNome} (${formatCentavos(
+      params.valorCompraCentavos
+    )}) recusada por ${donoNomeFinal}${motivoLimpo ? `: ${motivoLimpo}` : '.'}`.slice(0, 300),
+    quando: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `solicitacoesAutorizacao/${params.solicitacaoId}`);
+  }
+}
+
+export async function concluirCompraComAutorizacao(params: {
+  solicitacaoId: string;
+  comercioId: string;
+  comercioNome: string;
+  clienteId: string;
+  valorCentavos: number;
+  itens?: string;
+  uid: string;
+  idempotencyKey?: string;
+}): Promise<{
+  lancamentoId: string;
+  numero?: string;
+  saldoAnterior: number;
+  novoSaldo: number;
+  limiteCredito: number;
+}> {
+  const valorCompra = Math.round(params.valorCentavos);
+  const idToken = await getRequiredIdToken();
+
+  // Revalida a aprovação no servidor antes de concluir a compra
+  let res: Response;
+  try {
+    res = await fetch('/api/autorizacoes/validar-aprovacao', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        solicitacaoId: params.solicitacaoId,
+        comercioId: params.comercioId,
+        clienteId: params.clienteId,
+        valorCompra,
+      }),
+    });
+  } catch {
+    throw new Error('Sem conexão com o servidor para revalidar a autorização.');
+  }
+
+  const serverValidation = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    donoUid?: string;
+    erro?: string;
+  };
+  if (!res.ok || !serverValidation.ok || !serverValidation.donoUid) {
+    throw new Error(serverValidation.erro || 'Autorização inválida ou já utilizada.');
+  }
+
+  const idem = params.idempotencyKey || generateIdempotencyKey('cmp');
+  const existingLancamentos = await fetchClientLancamentos(params.comercioId, params.clienteId);
+  const existingIdem = existingLancamentos.find((l) => l.idempotencyKey === idem);
+  if (existingIdem) {
+    const cliSnap = await getDoc(doc(db, 'clientes', params.clienteId));
+    const novoSaldoExist = Number(cliSnap.data()?.saldoDevedor ?? 0);
+    return {
+      lancamentoId: existingIdem.id,
+      numero: existingIdem.numero,
+      saldoAnterior: Math.max(0, novoSaldoExist - existingIdem.valor),
+      novoSaldo: novoSaldoExist,
+      limiteCredito: Number(cliSnap.data()?.limiteCredito ?? 0),
+    };
+  }
+
+  const lancamentoId = makeDocId('lnc');
+  const agora = new Date();
+  const hojeBahia = getBahiaDateString(agora);
+
+  let resultadoCarteiraFinal!: ReturnType<typeof recalcularCarteiraCliente>;
+  let saldoAnterior = 0;
+  let limiteCreditoCliente = 0;
+  let clienteNome = '';
+  let clienteWhatsapp = '';
+  let novoLancamentoCalc: LancamentoCalcInput | null = null;
+  let vencimentoStr = '';
+  let numeroLancamento = '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const comRef = doc(db, 'comercios', params.comercioId);
+      const cliRef = doc(db, 'clientes', params.clienteId);
+      const solRef = doc(db, 'solicitacoesAutorizacao', params.solicitacaoId);
+      const [comSnap, cliSnap, solSnap] = await Promise.all([
+        tx.get(comRef),
+        tx.get(cliRef),
+        tx.get(solRef),
+      ]);
+
+      if (!comSnap.exists()) throw new Error('Comércio não encontrado.');
+      if (!cliSnap.exists()) throw new Error('Cliente não encontrado.');
+      if (!solSnap.exists()) throw new Error('Solicitação de autorização não encontrada.');
+
+      const sol = solSnap.data();
+      if (sol.comercioId !== params.comercioId) {
+        throw new Error('Solicitação não pertence a este comércio.');
+      }
+      if (sol.status !== 'aprovada' || sol.usada === true || Boolean(sol.lancamentoId)) {
+        throw new Error('Esta autorização não está disponível ou já foi utilizada.');
+      }
+      if (sol.clienteId !== params.clienteId || Number(sol.valorCompra) !== valorCompra) {
+        throw new Error('Cliente ou valor da compra não confere com a solicitação autorizada.');
+      }
+      const donoUid = String(sol.donoUid ?? '');
+      if (!donoUid || donoUid !== serverValidation.donoUid) {
+        throw new Error('Autorização sem validação válida do proprietário.');
+      }
+
+      const cli = cliSnap.data();
+      if (!cli.ativo || cli.anonimizado) {
+        throw new Error('Cliente inativo ou anonimizado.');
+      }
+
+      const proximoNumero = Number(comSnap.data()?.ultimoNumeroLancamento ?? 0) + 1;
+      numeroLancamento = formatarNumeroLancamento('compra', proximoNumero);
+
+      clienteNome = String(cli.nome);
+      clienteWhatsapp = String(cli.whatsapp);
+      limiteCreditoCliente = Number(cli.limiteCredito ?? 0);
+      const diaVencimento = Number(cli.diaVencimento ?? 10);
+
+      const baseCalc: LancamentoCalcInput[] = existingLancamentos.map((l) => ({
+        id: l.id,
+        tipo: l.tipo,
+        valor: l.valor,
+        vencimento: l.vencimento,
+        estornoDe: l.estornoDe,
+        criadoEmMs: l.criadoEmMs,
+      }));
+      const atual = recalcularCarteiraCliente(baseCalc, hojeBahia);
+      saldoAnterior = atual.saldoDevedor;
+
+      vencimentoStr = calcularVencimentoCompra(agora, diaVencimento);
+      novoLancamentoCalc = {
+        id: lancamentoId,
+        tipo: 'compra',
+        valor: valorCompra,
+        vencimento: vencimentoStr,
+        estornoDe: '',
+        criadoEmMs: agora.getTime(),
+      };
+
+      const novoCalc = recalcularCarteiraCliente([...baseCalc, novoLancamentoCalc], hojeBahia);
+      resultadoCarteiraFinal = novoCalc;
+      const valorEmAbertoCompra = novoCalc.comprasAtualizadas.get(lancamentoId) ?? valorCompra;
+
+      tx.set(doc(db, 'lancamentos', lancamentoId), {
+        comercioId: params.comercioId,
+        clienteId: params.clienteId,
+        numero: numeroLancamento,
+        tipo: 'compra',
+        valor: valorCompra,
+        forma: 'fiado',
+        itens: (params.itens ?? String(sol.itens ?? '')).trim().slice(0, 240),
+        vencimento: vencimentoStr,
+        valorEmAberto: valorEmAbertoCompra,
+        autorizadoExcecaoPor: donoUid,
+        estornoDe: '',
+        justificativa: '',
+        idempotencyKey: idem,
+        criadoPor: params.uid,
+        criadoEm: serverTimestamp(),
+      });
+
+      const numeroSeq = Number.parseInt(numeroLancamento.split('-')[1] || '1', 10);
+      tx.update(comRef, {
+        ultimoNumeroLancamento: numeroSeq,
+      });
+
+      tx.update(cliRef, {
+        saldoDevedor: novoCalc.saldoDevedor,
+        valorVencido: novoCalc.valorVencido,
+        valorAVencer: novoCalc.valorAVencer,
+        proximoVencimento: novoCalc.proximoVencimento,
+        atualizadoEm: serverTimestamp(),
+      });
+
+      tx.update(solRef, {
+        status: 'concluida',
+        usada: true,
+        lancamentoId,
+        concluidaPor: params.uid,
+        concluidaEm: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'auditoria', makeDocId('aud')), {
+        comercioId: params.comercioId,
+        quem: params.uid,
+        acao: 'compra_excecao',
+        detalhes: `Compra ${numeroLancamento} de ${valorCompra} centavos para ${clienteNome} concluída com autorização ${params.solicitacaoId}.`.slice(
+          0,
+          300
+        ),
+        quando: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('autoriza') ||
+        err.message.includes('Cliente') ||
+        err.message.includes('Solicitação') ||
+        err.message.includes('confere'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, 'lancamentos');
+  }
+
+  if (novoLancamentoCalc) {
+    try {
+      await sincronizarConsultasPublicasCliente({
+        comercioId: params.comercioId,
+        comercioNome: params.comercioNome,
+        clienteId: params.clienteId,
+        clienteNome,
+        clienteWhatsapp,
+        saldoDevedor: resultadoCarteiraFinal.saldoDevedor,
+        valorVencido: resultadoCarteiraFinal.valorVencido,
+        valorAVencer: resultadoCarteiraFinal.valorAVencer,
+        limiteCredito: limiteCreditoCliente,
+        proximoVencimento: resultadoCarteiraFinal.proximoVencimento,
+        lancamentos: [...existingLancamentos, novoLancamentoCalc],
+        estornadosIds: resultadoCarteiraFinal.estornadosIds,
+        comprasAtualizadas: resultadoCarteiraFinal.comprasAtualizadas,
+        rawLancamentosDocs: [
+          ...existingLancamentos,
+          {
+            id: lancamentoId,
+            numero: numeroLancamento,
+            tipo: 'compra',
+            valor: valorCompra,
+            forma: 'fiado',
+            itens: (params.itens || '').trim().slice(0, 240),
+            vencimento: vencimentoStr,
+            criadoEmMs: agora.getTime(),
+          },
+        ],
+      });
+    } catch (syncErr) {
+      console.warn('Aviso ao sincronizar link público após compra autorizada:', syncErr);
+    }
+  }
+
+  return {
+    lancamentoId,
+    numero: numeroLancamento,
+    saldoAnterior,
+    novoSaldo: resultadoCarteiraFinal.saldoDevedor,
+    limiteCredito: limiteCreditoCliente,
+  };
 }
 
 export async function salvarConfigComercio(params: {

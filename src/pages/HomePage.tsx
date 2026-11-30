@@ -7,6 +7,7 @@ import {
   Plus,
   QrCode,
   Search,
+  ShieldCheck,
   Sparkles,
   UserPlus,
 } from 'lucide-react';
@@ -20,13 +21,21 @@ import {
 import { carregarDadosExemplo } from '../lib/firestoreService';
 
 export const HomePage: React.FC = () => {
-  const { clientes, usuario, comercio, loadingComercio } = useAuth();
+  const { clientes, usuario, comercio, loadingComercio, solicitacoesAutorizacao } = useAuth();
   const navigate = useNavigate();
   const [busca, setBusca] = useState('');
   const [carregandoDemo, setCarregandoDemo] = useState(false);
   const [erroDemo, setErroDemo] = useState<string | null>(null);
 
   const isDono = usuario?.perfil === 'dono';
+
+  const resumoAutorizacoes = useMemo(() => {
+    const pendentes = solicitacoesAutorizacao.filter((s) => s.status === 'pendente').length;
+    const aprovadas = solicitacoesAutorizacao.filter(
+      (s) => s.status === 'aprovada' && !s.usada
+    ).length;
+    return { pendentes, aprovadas, totalAtivas: pendentes + aprovadas };
+  }, [solicitacoesAutorizacao]);
 
   const totais = useMemo(() => {
     let totalReceber = 0;
@@ -134,15 +143,71 @@ export const HomePage: React.FC = () => {
             </Link>
           </div>
 
-          <Link
-            to="/qr"
-            className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-2.5 text-sm font-semibold text-[#14211E] hover:bg-slate-50 transition-colors whitespace-nowrap"
-          >
-            <QrCode className="h-4 w-4 text-teal-700 shrink-0" />
-            <span>QR Code do app</span>
-          </Link>
+          <div className="grid grid-cols-2 gap-3">
+            <Link
+              to="/qr"
+              className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-3 py-2.5 text-sm font-semibold text-[#14211E] hover:bg-slate-50 transition-colors whitespace-nowrap"
+            >
+              <QrCode className="h-4 w-4 text-teal-700 shrink-0" />
+              <span>QR Code do app</span>
+            </Link>
+
+            <Link
+              to="/autorizacoes"
+              className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+                resumoAutorizacoes.totalAtivas > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                  : 'border-[#D4D4CE] bg-white text-[#14211E] hover:bg-slate-50'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
+              <span>
+                Autorizações
+                {resumoAutorizacoes.totalAtivas > 0 ? ` (${resumoAutorizacoes.totalAtivas})` : ''}
+              </span>
+            </Link>
+          </div>
         </div>
       </section>
+
+      {((isDono && resumoAutorizacoes.pendentes > 0) ||
+        (!isDono && resumoAutorizacoes.totalAtivas > 0)) && (
+        <section
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border p-4 sm:px-5 ${
+            isDono || resumoAutorizacoes.aprovadas === 0
+              ? 'border-amber-300 bg-amber-50'
+              : 'border-teal-300 bg-teal-50'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <ShieldCheck
+              className={`h-5 w-5 shrink-0 mt-0.5 ${
+                isDono || resumoAutorizacoes.aprovadas === 0 ? 'text-amber-800' : 'text-teal-800'
+              }`}
+            />
+            <div>
+              <p className="text-base font-bold text-[#14211E]">
+                {isDono
+                  ? `${resumoAutorizacoes.pendentes} compra(s) acima do limite aguardando seu PIN`
+                  : resumoAutorizacoes.aprovadas > 0
+                    ? `${resumoAutorizacoes.aprovadas} compra(s) autorizada(s) pelo dono pronta(s) para finalizar`
+                    : `${resumoAutorizacoes.pendentes} solicitação(ões) aguardando autorização do dono`}
+              </p>
+              <p className="text-sm text-slate-700">
+                {isDono
+                  ? 'Confira os valores excedentes e aprove com seu PIN ou recuse na central de autorizações.'
+                  : 'Acesse suas solicitações para acompanhar o status ou concluir a compra aprovada.'}
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/autorizacoes"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#14211E] px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            {isDono ? 'Analisar solicitações' : 'Ver autorizações'}
+          </Link>
+        </section>
+      )}
 
       {/* Busca e lista de clientes ordenada por maior valor vencido */}
       <section className="rounded-2xl border border-[#E4E4DF] bg-white p-4 sm:p-6">

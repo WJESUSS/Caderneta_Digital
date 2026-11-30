@@ -248,6 +248,43 @@ service cloud.firestore {
         && data.atualizadoEm is timestamp;
     }
 
+    function isValidSolicitacaoAutorizacao(data) {
+      return data.keys().hasAll([
+          'comercioId', 'clienteId', 'clienteNome', 'valorCompra',
+          'limiteCredito', 'saldoDevedorAtual', 'limiteDisponivel', 'excedente',
+          'itens', 'atendenteUid', 'atendenteNome', 'status', 'usada', 'criadoEm'
+        ])
+        && data.keys().hasOnly([
+          'comercioId', 'clienteId', 'clienteNome', 'valorCompra',
+          'limiteCredito', 'saldoDevedorAtual', 'limiteDisponivel', 'excedente',
+          'itens', 'atendenteUid', 'atendenteNome', 'status', 'usada', 'criadoEm',
+          'donoUid', 'donoNome', 'decididoEm', 'motivoRecusa',
+          'lancamentoId', 'concluidaPor', 'concluidaEm', 'tokenValidacaoServer'
+        ])
+        && isValidId(data.comercioId)
+        && isValidId(data.clienteId)
+        && data.clienteNome is string && data.clienteNome.size() >= 2 && data.clienteNome.size() <= 100
+        && data.valorCompra is int && data.valorCompra > 0 && data.valorCompra <= 100000000
+        && data.limiteCredito is int && data.limiteCredito >= 0 && data.limiteCredito <= 100000000
+        && data.saldoDevedorAtual is int && data.saldoDevedorAtual >= 0 && data.saldoDevedorAtual <= 100000000
+        && data.limiteDisponivel is int && data.limiteDisponivel >= 0 && data.limiteDisponivel <= 100000000
+        && data.excedente is int && data.excedente > 0 && data.excedente <= 100000000
+        && data.itens is string && data.itens.size() <= 240
+        && isValidId(data.atendenteUid)
+        && data.atendenteNome is string && data.atendenteNome.size() >= 2 && data.atendenteNome.size() <= 80
+        && data.status in ['pendente', 'aprovada', 'recusada', 'concluida']
+        && data.usada is bool
+        && data.criadoEm is timestamp
+        && (!('donoUid' in data) || (data.donoUid is string && data.donoUid.size() <= 128))
+        && (!('donoNome' in data) || (data.donoNome is string && data.donoNome.size() <= 80))
+        && (!('decididoEm' in data) || data.decididoEm is timestamp)
+        && (!('motivoRecusa' in data) || (data.motivoRecusa is string && data.motivoRecusa.size() <= 300))
+        && (!('lancamentoId' in data) || (data.lancamentoId is string && data.lancamentoId.size() <= 128))
+        && (!('concluidaPor' in data) || (data.concluidaPor is string && data.concluidaPor.size() <= 128))
+        && (!('concluidaEm' in data) || data.concluidaEm is timestamp)
+        && (!('tokenValidacaoServer' in data) || (data.tokenValidacaoServer is string && data.tokenValidacaoServer.size() <= 256));
+    }
+
     // --- Collection Rules ---
 
     match /comercios/{comercioId} {
@@ -575,6 +612,87 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'nome', 'valorCentavos', 'ativo', 'atualizadoEm'
         ]);
+      allow delete: if false;
+    }
+
+    match /solicitacoesAutorizacao/{solicitacaoId} {
+      allow get: if isValidId(solicitacaoId) && (
+        isDono(resource.data.comercioId)
+        || (isMembroComercio(resource.data.comercioId) && resource.data.atendenteUid == request.auth.uid)
+      );
+      allow list: if isDono(resource.data.comercioId)
+        || (isMembroComercio(resource.data.comercioId) && resource.data.atendenteUid == request.auth.uid);
+      allow create: if isValidId(solicitacaoId)
+        && isValidSolicitacaoAutorizacao(incoming())
+        && isMembroComercio(incoming().comercioId)
+        && incoming().atendenteUid == request.auth.uid
+        && incoming().status == 'pendente'
+        && incoming().usada == false
+        && incoming().criadoEm == request.time
+        && !('donoUid' in incoming())
+        && !('donoNome' in incoming())
+        && !('decididoEm' in incoming())
+        && !('lancamentoId' in incoming())
+        && !('concluidaPor' in incoming())
+        && !('concluidaEm' in incoming())
+        && !('tokenValidacaoServer' in incoming())
+        && exists(/databases/$(database)/documents/clientes/$(incoming().clienteId))
+        && get(/databases/$(database)/documents/clientes/$(incoming().clienteId)).data.comercioId == incoming().comercioId
+        && get(/databases/$(database)/documents/clientes/$(incoming().clienteId)).data.ativo == true
+        && get(/databases/$(database)/documents/clientes/$(incoming().clienteId)).data.anonimizado == false;
+      allow update: if isValidId(solicitacaoId)
+        && isValidSolicitacaoAutorizacao(incoming())
+        && incoming().comercioId == existing().comercioId
+        && incoming().clienteId == existing().clienteId
+        && incoming().clienteNome == existing().clienteNome
+        && incoming().valorCompra == existing().valorCompra
+        && incoming().limiteCredito == existing().limiteCredito
+        && incoming().saldoDevedorAtual == existing().saldoDevedorAtual
+        && incoming().limiteDisponivel == existing().limiteDisponivel
+        && incoming().excedente == existing().excedente
+        && incoming().itens == existing().itens
+        && incoming().atendenteUid == existing().atendenteUid
+        && incoming().atendenteNome == existing().atendenteNome
+        && incoming().criadoEm == existing().criadoEm
+        && (
+          (isDono(existing().comercioId)
+            && existing().status == 'pendente'
+            && existing().usada == false
+            && incoming().status in ['aprovada', 'recusada']
+            && incoming().usada == false
+            && incoming().donoUid == request.auth.uid
+            && incoming().decididoEm == request.time
+            && !('lancamentoId' in incoming())
+            && !('concluidaPor' in incoming())
+            && !('concluidaEm' in incoming())
+            && (incoming().status != 'aprovada'
+                || ('tokenValidacaoServer' in incoming()
+                    && incoming().tokenValidacaoServer is string
+                    && incoming().tokenValidacaoServer.size() >= 16))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'donoUid', 'donoNome', 'decididoEm', 'motivoRecusa', 'tokenValidacaoServer'
+            ]))
+          || (isMembroComercio(existing().comercioId)
+            && (isDono(existing().comercioId) || existing().atendenteUid == request.auth.uid)
+            && existing().status == 'aprovada'
+            && existing().usada == false
+            && incoming().status == 'concluida'
+            && incoming().usada == true
+            && incoming().donoUid == existing().donoUid
+            && incoming().decididoEm == existing().decididoEm
+            && isValidId(incoming().lancamentoId)
+            && incoming().concluidaPor == request.auth.uid
+            && incoming().concluidaEm == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'usada', 'lancamentoId', 'concluidaPor', 'concluidaEm'
+            ])
+            && existsAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId))
+            && getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data.comercioId == existing().comercioId
+            && getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data.clienteId == existing().clienteId
+            && getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data.tipo == 'compra'
+            && getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data.valor == existing().valorCompra
+            && getAfter(/databases/$(database)/documents/lancamentos/$(incoming().lancamentoId)).data.autorizadoExcecaoPor == existing().donoUid)
+        );
       allow delete: if false;
     }
   }

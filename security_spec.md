@@ -6,7 +6,8 @@
 3. Immutability (RN07 / RF17 / RF19): `lancamentos`, `auditoria`, `consentimentos`, and `solicitacoesTitular` cannot be deleted. `consentimentos` cannot be updated. `solicitacoesTitular` cannot be reopened once `status == 'atendida'`. Financial fields (`valor`, `tipo`, `clienteId`, `forma`, `estornoDe`, `justificativa`, `criadoPor`, `criadoEm`) in `lancamentos` cannot be mutated after creation.
 4. Balance Integrity: `clientes.saldoDevedor == clientes.valorVencido + clientes.valorAVencer` and all three are non-negative integers (centavos).
 5. Zero-Plaintext Public Lookup (RN19): `consultasPublicas/{tokenHash}` cannot be listed (`allow list: if false`). Unauthenticated `get` requires non-revoked, non-expired, non-blocked state and yields only AES-GCM encrypted payload (`payloadCifrado`) keyed by `token + last4Digits`.
-6. Timestamp Integrity: All `criadoEm`, `atualizadoEm`, `quando`, `dataHora`, `dataAbertura`, and `dataConclusao` fields on create/conclusion must equal `request.time`.
+6. Timestamp Integrity: All `criadoEm`, `atualizadoEm`, `quando`, `dataHora`, `dataAbertura`, `dataConclusao`, `decididoEm`, and `concluidaEm` fields on create/decision/conclusion must equal `request.time`.
+7. Over-Limit Purchase Authorization (`solicitacoesAutorizacao`): Only `dono` can transition `'pendente'` -> `'aprovada' | 'recusada'` (after server-side PIN verification). `atendente` can only create `'pendente'` requests and read/conclude their own requests for their own `comercioId`. Transition `'aprovada'` -> `'concluida'` sets `usada == true` and requires atomic creation (`existsAfter` + `getAfter`) of the matching `'compra'` in `lancamentos` with exact `comercioId`, `clienteId`, `valor`, and `autorizadoExcecaoPor == donoUid`.
 
 ## 2. The "Dirty Dozen" (+ LGPD/RN06) Adversarial Payloads
 1. Cross-tenant `clientes` list without `comercioId` filter or with another store's `comercioId`.
@@ -24,3 +25,5 @@
 13. Attendant attempting to modify `clientes.diaVencimento` on an existing client (`update` with `diaVencimento`).
 14. Attendant attempting to modify `clientes.consentimentoWhatsapp` or `clientes.consentimentoEm` directly, or revert `semContatoWhatsapp: false`.
 15. Member attempting to update or delete a `consentimentos` event, or delete/reopen an attended `solicitacoesTitular` document.
+16. Attendant attempting to approve/refuse a `solicitacoesAutorizacao` document (`status: "aprovada"`), read another attendant's/store's requests, reuse an already `concluida`/`usada` authorization, or mark `concluida` without atomically writing the exact matching `lancamentos` purchase.
+

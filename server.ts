@@ -11,6 +11,12 @@ import {
   validarCompra,
   validarPagamento,
 } from './src/lib/businessRules';
+import {
+  extractBearerToken,
+  ServerAuthHttpError,
+  validarAprovacaoCompraNoServidor,
+  validarPinDonoNoServidor,
+} from './src/lib/serverFirebaseAuth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -162,6 +168,76 @@ async function startServer() {
     }
     const check = validarPagamento(data.saldoDevedorAtual, data.valorCentavos);
     return res.status(check.permitido ? 200 : 422).json(check);
+  });
+
+  const pinLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { ok: false, erro: 'Muitas tentativas de PIN. Aguarde alguns minutos.' },
+  });
+
+  const validarPinBodySchema = z.object({
+    comercioId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    pin: z.string().regex(/^\d{4}$/),
+    solicitacaoId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
+    clienteId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
+    valorCompra: z.number().int().positive().max(100_000_000).optional(),
+  });
+
+  app.post('/api/autorizacoes/validar-pin', pinLimiter, async (req, res) => {
+    const parsed = validarPinBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, erro: 'Dados inválidos. Informe o PIN de 4 dígitos.' });
+    }
+    try {
+      const idToken = extractBearerToken(req.headers.authorization);
+      const result = await validarPinDonoNoServidor({
+        idToken,
+        comercioId: parsed.data.comercioId,
+        pin: parsed.data.pin,
+        solicitacaoId: parsed.data.solicitacaoId,
+        clienteId: parsed.data.clienteId,
+        valorCompra: parsed.data.valorCompra,
+      });
+      return res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof ServerAuthHttpError) {
+        return res.status(err.status).json({ ok: false, erro: err.message });
+      }
+      return res.status(500).json({ ok: false, erro: 'Erro interno ao validar PIN.' });
+    }
+  });
+
+  const validarAprovacaoBodySchema = z.object({
+    solicitacaoId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    comercioId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    clienteId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+    valorCompra: z.number().int().positive().max(100_000_000),
+  });
+
+  app.post('/api/autorizacoes/validar-aprovacao', async (req, res) => {
+    const parsed = validarAprovacaoBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, erro: 'Dados da autorização inválidos.' });
+    }
+    try {
+      const idToken = extractBearerToken(req.headers.authorization);
+      const result = await validarAprovacaoCompraNoServidor({
+        idToken,
+        solicitacaoId: parsed.data.solicitacaoId,
+        comercioId: parsed.data.comercioId,
+        clienteId: parsed.data.clienteId,
+        valorCompra: parsed.data.valorCompra,
+      });
+      return res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof ServerAuthHttpError) {
+        return res.status(err.status).json({ ok: false, erro: err.message });
+      }
+      return res.status(500).json({ ok: false, erro: 'Erro interno ao validar autorização.' });
+    }
   });
 
   if (!isProd) {

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { BarChart3, CreditCard, Download, QrCode, ShieldAlert, Sparkles, UserPlus } from 'lucide-react';
+import { BarChart3, CreditCard, Download, QrCode, ShieldAlert, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { maskWhatsAppInput, parseBRLToCentavos, type Usuario } from '../lib/businessRules';
 import { validarChavePix } from '../lib/pix';
@@ -21,7 +21,8 @@ import {
 import { PWAInstallButton } from '../components/PWAInstallBanner';
 
 export const ConfiguracoesPage: React.FC = () => {
-  const { usuario, comercio, clientes, planoResolvido, usoPlano } = useAuth();
+  const { usuario, comercio, clientes, planoResolvido, usoPlano, solicitacoesAutorizacao } = useAuth();
+  const pendentesAutorizacao = solicitacoesAutorizacao.filter((s) => s.status === 'pendente').length;
   const [nomeComercio, setNomeComercio] = useState('');
   const [limiteStr, setLimiteStr] = useState('');
   const [novoPin, setNovoPin] = useState('');
@@ -215,6 +216,37 @@ export const ConfiguracoesPage: React.FC = () => {
         >
           <BarChart3 className="h-4 w-4" />
           <span>Abrir Dashboard</span>
+        </Link>
+      </section>
+
+      {/* Autorizações de compras acima do limite */}
+      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#E4E4DF] bg-white p-5 sm:p-6">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-800 shrink-0">
+            <ShieldCheck className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-bold text-[#14211E]">
+                Autorizações de compras acima do limite
+              </h2>
+              {pendentesAutorizacao > 0 && (
+                <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-950">
+                  {pendentesAutorizacao} pendente(s)
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-slate-600">
+              Área exclusiva do dono para aprovar com PIN no servidor ou recusar pedidos de compra acima do limite e consultar o histórico.
+            </p>
+          </div>
+        </div>
+        <Link
+          to="/autorizacoes"
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-5 py-2.5 text-sm font-semibold text-[#14211E] hover:bg-slate-50 whitespace-nowrap shrink-0"
+        >
+          <ShieldCheck className="h-4 w-4 text-teal-700" />
+          <span>Abrir Autorizações</span>
         </Link>
       </section>
 

@@ -614,6 +614,121 @@
         }
       },
       "required": ["comercioId", "nome", "valorCentavos", "ativo", "criadoPor", "criadoEm", "atualizadoEm"]
+    },
+    "SolicitacaoAutorizacao": {
+      "title": "SolicitacaoAutorizacao",
+      "description": "Solicitação de autorização ao dono para compra acima do limite de crédito, vinculada a uma única compra e validada com PIN no servidor.",
+      "type": "object",
+      "properties": {
+        "comercioId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "clienteId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "clienteNome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "valorCompra": {
+          "type": "integer",
+          "description": "Valor da compra em centavos."
+        },
+        "limiteCredito": {
+          "type": "integer",
+          "description": "Limite total do cliente em centavos no momento da solicitação."
+        },
+        "saldoDevedorAtual": {
+          "type": "integer",
+          "description": "Saldo devedor em centavos no momento da solicitação."
+        },
+        "limiteDisponivel": {
+          "type": "integer",
+          "description": "Limite disponível em centavos no momento da solicitação."
+        },
+        "excedente": {
+          "type": "integer",
+          "description": "Valor em centavos que ultrapassou o limite disponível."
+        },
+        "itens": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "atendenteUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "atendenteNome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendente", "aprovada", "recusada", "concluida"]
+        },
+        "usada": {
+          "type": "boolean"
+        },
+        "criadoEm": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "donoUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "donoNome": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "decididoEm": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "motivoRecusa": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "lancamentoId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "concluidaPor": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "concluidaEm": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "tokenValidacaoServer": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "comercioId",
+        "clienteId",
+        "clienteNome",
+        "valorCompra",
+        "limiteCredito",
+        "saldoDevedorAtual",
+        "limiteDisponivel",
+        "excedente",
+        "itens",
+        "atendenteUid",
+        "atendenteNome",
+        "status",
+        "usada",
+        "criadoEm"
+      ]
     }
   },
   "firestore": {
@@ -664,6 +779,10 @@
     "/produtos/{produtoId}": {
       "schema": { "$ref": "#/entities/Produto" },
       "description": "Catálogo de produtos pré-cadastrados por comércio para agilizar lançamentos de compra."
+    },
+    "/solicitacoesAutorizacao/{solicitacaoId}": {
+      "schema": { "$ref": "#/entities/SolicitacaoAutorizacao" },
+      "description": "Solicitações de autorização do dono para compras acima do limite de crédito, vinculadas a uma única compra."
     }
   }
 }
