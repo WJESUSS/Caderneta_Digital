@@ -616,12 +616,11 @@ service cloud.firestore {
     }
 
     match /solicitacoesAutorizacao/{solicitacaoId} {
-      allow get: if isValidId(solicitacaoId) && (
-        isDono(resource.data.comercioId)
-        || (isMembroComercio(resource.data.comercioId) && resource.data.atendenteUid == request.auth.uid)
-      );
-      allow list: if isDono(resource.data.comercioId)
-        || (isMembroComercio(resource.data.comercioId) && resource.data.atendenteUid == request.auth.uid);
+      allow get: if isValidId(solicitacaoId)
+        && isMembroComercio(resource.data.comercioId)
+        && (getUsuario().perfil == 'dono' || resource.data.atendenteUid == request.auth.uid);
+      allow list: if isMembroComercio(resource.data.comercioId)
+        && (getUsuario().perfil == 'dono' || resource.data.atendenteUid == request.auth.uid);
       allow create: if isValidId(solicitacaoId)
         && isValidSolicitacaoAutorizacao(incoming())
         && isMembroComercio(incoming().comercioId)

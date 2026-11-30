@@ -847,9 +847,21 @@ export const NovaCompraPage: React.FC = () => {
       setSolicitacaoIdAtiva(solicitacaoId);
       setBloqueioLimiteAberto(false);
     } catch (err) {
-      setErro(
-        err instanceof Error ? err.message : 'Não foi possível registrar a solicitação.'
-      );
+      const msg = err instanceof Error ? err.message : 'Não foi possível registrar a solicitação.';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('PERMISSION_DENIED')) {
+        setErro(
+          'Sem permissão no Firestore para consultar ou criar a solicitação de autorização. Recarregue a página e tente novamente.'
+        );
+      } else if (msg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(msg);
+          setErro(String(parsed?.error || 'Não foi possível registrar a solicitação.'));
+        } catch {
+          setErro(msg);
+        }
+      } else {
+        setErro(msg);
+      }
     } finally {
       setSolicitandoAuth(false);
     }
