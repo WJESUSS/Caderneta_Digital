@@ -2567,11 +2567,6 @@ export async function concluirCompraComAutorizacao(params: {
       criadoEm: serverTimestamp(),
     });
 
-    const numeroSeq = Number.parseInt(numeroLancamento.split('-')[1] || '1', 10);
-    batch.update(comRef, {
-      ultimoNumeroLancamento: numeroSeq,
-    });
-
     batch.update(cliRef, {
       saldoDevedor: novoCalc.saldoDevedor,
       valorVencido: novoCalc.valorVencido,
@@ -2600,6 +2595,17 @@ export async function concluirCompraComAutorizacao(params: {
     });
 
     await batch.commit();
+
+    const numeroSeq = Number.parseInt(numeroLancamento.split('-')[1] || '1', 10);
+    try {
+      await writeBatch(db)
+        .update(comRef, {
+          ultimoNumeroLancamento: numeroSeq,
+        })
+        .commit();
+    } catch (seqErr) {
+      console.warn('Aviso ao atualizar ultimoNumeroLancamento em comercios:', seqErr);
+    }
   } catch (err) {
     if (
       err instanceof Error &&
