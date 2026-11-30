@@ -2031,6 +2031,17 @@ async function getRequiredIdToken(): Promise<string> {
   return user.getIdToken();
 }
 
+async function parseApiJsonResponse<T>(res: Response): Promise<T> {
+  const rawText = await res.text();
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    throw new Error(
+      `O servidor retornou uma resposta inesperada (HTTP ${res.status}). Recarregue a página e tente novamente.`
+    );
+  }
+}
+
 export async function verificarPinDono(comercio: Comercio, pinInput: string): Promise<string> {
   if (!comercio.pinHash || !comercio.pinSalt) {
     throw new Error('O Dono ainda não configurou o PIN de 4 dígitos em Configurações.');
@@ -2057,13 +2068,13 @@ export async function verificarPinDono(comercio: Comercio, pinInput: string): Pr
     throw new Error('Sem conexão com o servidor para validar o PIN com segurança.');
   }
 
-  const body = (await res.json().catch(() => ({}))) as {
+  const body = await parseApiJsonResponse<{
     ok?: boolean;
     donoUid?: string;
     erro?: string;
-  };
+  }>(res);
   if (!res.ok || !body.ok || !body.donoUid) {
-    throw new Error(body.erro || 'Não foi possível validar o PIN.');
+    throw new Error(body.erro || `Não foi possível validar o PIN (HTTP ${res.status}).`);
   }
   return body.donoUid;
 }
@@ -2307,14 +2318,14 @@ export async function aprovarSolicitacaoAutorizacao(params: {
     throw new Error('Sem conexão com o servidor para validar o PIN do proprietário.');
   }
 
-  const body = (await res.json().catch(() => ({}))) as {
+  const body = await parseApiJsonResponse<{
     ok?: boolean;
     donoUid?: string;
     tokenValidacaoServer?: string;
     erro?: string;
-  };
+  }>(res);
   if (!res.ok || !body.ok || !body.donoUid || !body.tokenValidacaoServer) {
-    throw new Error(body.erro || 'PIN incorreto ou autorização negada pelo servidor.');
+    throw new Error(body.erro || `Autorização não confirmada pelo servidor (HTTP ${res.status}).`);
   }
   if (body.donoUid !== params.uid) {
     throw new Error('Somente o proprietário do mercado pode aprovar esta solicitação.');
@@ -2426,13 +2437,15 @@ export async function concluirCompraComAutorizacao(params: {
     throw new Error('Sem conexão com o servidor para revalidar a autorização.');
   }
 
-  const serverValidation = (await res.json().catch(() => ({}))) as {
+  const serverValidation = await parseApiJsonResponse<{
     ok?: boolean;
     donoUid?: string;
     erro?: string;
-  };
+  }>(res);
   if (!res.ok || !serverValidation.ok || !serverValidation.donoUid) {
-    throw new Error(serverValidation.erro || 'Autorização inválida ou já utilizada.');
+    throw new Error(
+      serverValidation.erro || `Autorização inválida ou já utilizada (HTTP ${res.status}).`
+    );
   }
 
   const idem = params.idempotencyKey || generateIdempotencyKey('cmp');

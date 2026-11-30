@@ -49,6 +49,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     if (err instanceof ServerAuthHttpError) {
       return res.status(err.status).json({ ok: false, erro: err.message });
     }
+    console.error('[api/autorizacoes/validar-pin] Erro inesperado:', err);
     return res.status(500).json({ ok: false, erro: 'Erro interno ao validar PIN.' });
   }
 }

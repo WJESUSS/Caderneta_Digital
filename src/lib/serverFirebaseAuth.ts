@@ -50,11 +50,45 @@ function decodeJwtPart<T>(part: string): T {
   return JSON.parse(json) as T;
 }
 
+export function isCorsOriginAllowed(params: {
+  origin?: string;
+  requestHost?: string;
+  requestProto?: string;
+  allowedOrigins: string[];
+  isProd: boolean;
+}): boolean {
+  if (!params.origin || !params.isProd || params.allowedOrigins.length === 0) {
+    return true;
+  }
+  const normalizedOrigin = params.origin.replace(/\/+$/, '');
+  if (params.allowedOrigins.includes(normalizedOrigin)) {
+    return true;
+  }
+  if (params.requestHost) {
+    try {
+      const originUrl = new URL(normalizedOrigin);
+      const reqHostClean = params.requestHost.split(',')[0].trim().toLowerCase();
+      if (originUrl.host.toLowerCase() === reqHostClean) {
+        const expectedProto = params.requestProto
+          ? `${params.requestProto.split(',')[0].trim().toLowerCase()}:`
+          : originUrl.protocol;
+        if (originUrl.protocol === expectedProto) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export async function getGooglePublicCerts(
   fetchImpl: typeof fetch = fetch,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  forceRefresh: boolean = false
 ): Promise<Record<string, string>> {
-  if (certsCache && certsCache.expiresAtMs > nowMs) {
+  if (!forceRefresh && certsCache && certsCache.expiresAtMs > nowMs) {
     return certsCache.certs;
   }
 
@@ -135,8 +169,13 @@ export async function verifyFirebaseIdToken(
     throw new ServerAuthHttpError(401, 'Token com horário inválido.');
   }
 
-  const certs = await getGooglePublicCerts(options?.fetchImpl ?? fetch, nowMs);
-  const pem = certs[header.kid];
+  const fetchFn = options?.fetchImpl ?? fetch;
+  let certs = await getGooglePublicCerts(fetchFn, nowMs, false);
+  let pem = certs[header.kid];
+  if (!pem) {
+    certs = await getGooglePublicCerts(fetchFn, nowMs, true);
+    pem = certs[header.kid];
+  }
   if (!pem) {
     throw new ServerAuthHttpError(401, 'Chave pública do token não encontrada.');
   }
@@ -273,9 +312,10 @@ export async function patchFirestoreDocumentFieldsServer(
 }
 
 export function verifyPinHashNode(pin: string, salt: string, expectedHashHex: string): boolean {
-  if (!/^\d{4}$/.test(pin) || !salt || !expectedHashHex) return false;
+  const cleanHash = expectedHashHex.trim();
+  if (!/^\d{4}$/.test(pin) || !salt || !/^[a-f0-9]{64}$/i.test(cleanHash)) return false;
   const derived = crypto.pbkdf2Sync(pin, salt, 100_000, 32, 'sha256');
-  const expectedBuf = Buffer.from(expectedHashHex, 'hex');
+  const expectedBuf = Buffer.from(cleanHash, 'hex');
   if (derived.length !== expectedBuf.length) return false;
   return crypto.timingSafeEqual(derived, expectedBuf);
 }
@@ -382,7 +422,8 @@ export async function validarPinDonoNoServidor(params: {
     );
   }
 
-  const tentativasAtuais = Number(comercioDoc.pinTentativasErradas ?? 0);
+  const rawTentativas = Number(comercioDoc.pinTentativasErradas ?? 0);
+  const tentativasAtuais = Number.isFinite(rawTentativas) ? Math.max(0, Math.floor(rawTentativas)) : 0;
   const pinOk = verifyPinHashNode(params.pin, pinSalt, pinHash);
 
   if (!pinOk) {

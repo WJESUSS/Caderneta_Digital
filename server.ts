@@ -13,6 +13,7 @@ import {
 } from './src/lib/businessRules';
 import {
   extractBearerToken,
+  isCorsOriginAllowed,
   ServerAuthHttpError,
   validarAprovacaoCompraNoServidor,
   validarPinDonoNoServidor,
@@ -67,27 +68,29 @@ async function startServer() {
     })
   );
 
-  // CORS restrito ao domínio configurado em produção
+  // CORS restrito ao domínio configurado e à própria origem (same-origin) em produção
   const allowedOrigins = [
     process.env.VITE_APP_PUBLIC_URL,
     process.env.APP_URL,
     'http://localhost:3000',
+    `http://localhost:${port}`,
   ]
     .filter((x): x is string => Boolean(x && x.trim()))
     .map((u) => u.replace(/\/+$/, ''));
 
   app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (!origin || !isProd || allowedOrigins.length === 0) {
-          return callback(null, true);
-        }
-        const normalized = origin.replace(/\/+$/, '');
-        if (allowedOrigins.includes(normalized)) {
-          return callback(null, true);
-        }
-        return callback(new Error('Origem não autorizada pelo CORS.'));
-      },
+    cors((req, callback) => {
+      const origin = req.header('origin');
+      const requestHost = req.header('x-forwarded-host') || req.header('host');
+      const requestProto = req.header('x-forwarded-proto') || req.protocol;
+      const allowed = isCorsOriginAllowed({
+        origin,
+        requestHost,
+        requestProto,
+        allowedOrigins,
+        isProd,
+      });
+      callback(null, { origin: allowed });
     })
   );
 
@@ -98,7 +101,7 @@ async function startServer() {
     max: 120,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { erro: 'Muitas requisições. Aguarde alguns minutos.' },
+    message: { ok: false, erro: 'Muitas requisições. Aguarde alguns minutos.' },
   });
 
   const consultaLimiter = rateLimit({
@@ -206,6 +209,7 @@ async function startServer() {
       if (err instanceof ServerAuthHttpError) {
         return res.status(err.status).json({ ok: false, erro: err.message });
       }
+      console.error('[api/autorizacoes/validar-pin] Erro inesperado:', err);
       return res.status(500).json({ ok: false, erro: 'Erro interno ao validar PIN.' });
     }
   });
@@ -236,9 +240,35 @@ async function startServer() {
       if (err instanceof ServerAuthHttpError) {
         return res.status(err.status).json({ ok: false, erro: err.message });
       }
+      console.error('[api/autorizacoes/validar-aprovacao] Erro inesperado:', err);
       return res.status(500).json({ ok: false, erro: 'Erro interno ao validar autorização.' });
     }
   });
+
+  app.all('/api/*', (_req, res) => {
+    return res.status(404).json({ ok: false, erro: 'Rota da API não encontrada.' });
+  });
+
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) return next(err);
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? (err as { status: number }).status
+          : 500;
+      const erro =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Erro interno no servidor.';
+      return res.status(status).json({ ok: false, erro });
+    }
+  );
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

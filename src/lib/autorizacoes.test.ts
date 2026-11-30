@@ -4,12 +4,15 @@ import {
   calcularExcedenteLimite,
   gerarMensagemWhatsAppSolicitacaoAutorizacao,
 } from './businessRules';
+import { hashPin } from './crypto';
 import {
   clearCertsCacheForTest,
   getFirebaseServerTarget,
+  isCorsOriginAllowed,
   signApprovalToken,
   validarAprovacaoCompraNoServidor,
   validarPinDonoNoServidor,
+  verifyPinHashNode,
 } from './serverFirebaseAuth';
 
 function toBase64Url(input: Buffer | string): string {
@@ -332,5 +335,38 @@ describe('Validação de PIN e aprovação no servidor', () => {
         fetchImpl,
       })
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('permite requisições same-origin em produção mesmo quando APP_URL difere do host acessado e bloqueia origens externas', () => {
+    const allowedOrigins = ['https://ais-dev-exemplo.run.app'];
+
+    // Shared App URL acessado diretamente (same-origin) deve ser permitido
+    expect(
+      isCorsOriginAllowed({
+        origin: 'https://ais-pre-exemplo.run.app',
+        requestHost: 'ais-pre-exemplo.run.app',
+        requestProto: 'https',
+        allowedOrigins,
+        isProd: true,
+      })
+    ).toBe(true);
+
+    // Origem externa de terceiro deve continuar bloqueada
+    expect(
+      isCorsOriginAllowed({
+        origin: 'https://malicioso.example.com',
+        requestHost: 'ais-pre-exemplo.run.app',
+        requestProto: 'https',
+        allowedOrigins,
+        isProd: true,
+      })
+    ).toBe(false);
+  });
+
+  it('valida no servidor o hash PBKDF2 gerado no cliente pelo WebCrypto', async () => {
+    const { hash, salt } = await hashPin('4829');
+    expect(verifyPinHashNode('4829', salt, hash)).toBe(true);
+    expect(verifyPinHashNode('4829', salt, hash.toUpperCase())).toBe(true);
+    expect(verifyPinHashNode('0000', salt, hash)).toBe(false);
   });
 });
