@@ -16,6 +16,7 @@ import { CobrancaPage } from './pages/CobrancaPage';
 import { ConfiguracoesPage } from './pages/ConfiguracoesPage';
 import { PlanosPage } from './pages/PlanosPage';
 import { PagamentoPixRapidoPage } from './pages/PagamentoPixRapidoPage';
+import { DashboardMercadoPage } from './pages/DashboardMercadoPage';
 
 const AppRoutes: React.FC = () => {
   const { firebaseUser, usuario, loadingAuth, loadingComercio, needsOnboarding, authError, logout } =
@@ -83,6 +84,7 @@ const AppRoutes: React.FC = () => {
       <Route path="/clientes/:id/editar" element={renderProtected(<ClienteFormPage />)} />
       <Route path="/cobranca" element={renderProtected(<CobrancaPage />)} />
       <Route path="/configuracoes" element={renderProtected(<ConfiguracoesPage />)} />
+      <Route path="/configuracoes/dashboard" element={renderProtected(<DashboardMercadoPage />)} />
       <Route path="/planos" element={renderProtected(<PlanosPage />)} />
       <Route path="/pix-rapido" element={renderProtected(<PagamentoPixRapidoPage />)} />
 

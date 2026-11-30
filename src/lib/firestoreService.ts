@@ -580,6 +580,50 @@ export function observarLancamentosCliente(
   );
 }
 
+export function observarLancamentosComercio(
+  comercioId: string,
+  onData: (lancamentos: Lancamento[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'lancamentos'), where('comercioId', '==', comercioId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: Lancamento[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            numero: d.numero ? String(d.numero) : undefined,
+            comercioId: String(d.comercioId),
+            clienteId: String(d.clienteId),
+            tipo: d.tipo,
+            valor: Number(d.valor ?? 0),
+            forma: d.forma,
+            itens: String(d.itens ?? ''),
+            vencimento: String(d.vencimento ?? ''),
+            valorEmAberto: Number(d.valorEmAberto ?? 0),
+            autorizadoExcecaoPor: String(d.autorizadoExcecaoPor ?? ''),
+            estornoDe: String(d.estornoDe ?? ''),
+            justificativa: String(d.justificativa ?? ''),
+            idempotencyKey: String(d.idempotencyKey ?? ''),
+            criadoPor: String(d.criadoPor),
+            criadoEm: toDate(d.criadoEm),
+          };
+        })
+        .sort((a, b) => b.criadoEm.getTime() - a.criadoEm.getTime());
+      onData(list);
+    },
+    (err) => {
+      if (onError) {
+        onError(err);
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, 'lancamentos');
+    }
+  );
+}
+
 export function observarUsuariosComercio(
   comercioId: string,
   onData: (usuarios: Usuario[]) => void

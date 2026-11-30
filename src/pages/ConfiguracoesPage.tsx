@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { CreditCard, Download, QrCode, ShieldAlert, Sparkles, UserPlus } from 'lucide-react';
+import { BarChart3, CreditCard, Download, QrCode, ShieldAlert, Sparkles, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { maskWhatsAppInput, parseBRLToCentavos, type Usuario } from '../lib/businessRules';
 import { validarChavePix } from '../lib/pix';
@@ -195,6 +195,28 @@ export const ConfiguracoesPage: React.FC = () => {
           <span>Planos e assinatura</span>
         </Link>
       </div>
+
+      {/* Dashboard do Meu Mercado */}
+      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#E4E4DF] bg-white p-5 sm:p-6">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-700 shrink-0">
+            <BarChart3 className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-[#14211E]">Dashboard do Meu Mercado</h2>
+            <p className="text-sm text-slate-600">
+              Acompanhe faturamento, recebimentos, inadimplência, gráficos por período e produtos mais vendidos com seus dados reais.
+            </p>
+          </div>
+        </div>
+        <Link
+          to="/configuracoes/dashboard"
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+        >
+          <BarChart3 className="h-4 w-4" />
+          <span>Abrir Dashboard</span>
+        </Link>
+      </section>
 
       {/* Resumo rápido do plano com acesso para /planos */}
       <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#E4E4DF] bg-white p-5 sm:p-6">
