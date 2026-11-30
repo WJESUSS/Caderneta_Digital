@@ -3,7 +3,7 @@ import {
   extractBearerToken,
   ServerAuthHttpError,
   validarPinDonoNoServidor,
-} from '../../src/lib/serverFirebaseAuth';
+} from '../../src/lib/serverFirebaseAuth.js';
 
 interface VercelReq {
   method?: string;
@@ -29,7 +29,16 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(405).json({ ok: false, erro: 'Método não permitido.' });
   }
 
-  const parsed = validarPinSchema.safeParse(req.body);
+  let rawBody = req.body;
+  if (typeof rawBody === 'string') {
+    try {
+      rawBody = JSON.parse(rawBody);
+    } catch {
+      return res.status(400).json({ ok: false, erro: 'JSON inválido.' });
+    }
+  }
+
+  const parsed = validarPinSchema.safeParse(rawBody);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, erro: 'Dados inválidos. Informe o PIN de 4 dígitos.' });
   }

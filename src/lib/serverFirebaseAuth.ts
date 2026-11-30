@@ -1,5 +1,42 @@
 import crypto from 'node:crypto';
-import rawConfig from '../../firebase-applet-config.json';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  firestoreDatabaseId?: string;
+}
+
+let cachedAppletConfig: FirebaseAppletConfig | null = null;
+
+function loadFirebaseAppletConfig(): FirebaseAppletConfig {
+  if (cachedAppletConfig) return cachedAppletConfig;
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../firebase-applet-config.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as FirebaseAppletConfig;
+        if (parsed?.projectId) {
+          cachedAppletConfig = parsed;
+          return parsed;
+        }
+      }
+    } catch {
+      // tenta o próximo caminho
+    }
+  }
+  cachedAppletConfig = {
+    projectId: process.env.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0775945113',
+    firestoreDatabaseId:
+      process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
+      'ai-studio-15c09574-c2b8-4041-88bc-d9a5b388de44',
+  };
+  return cachedAppletConfig;
+}
 
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
@@ -23,6 +60,7 @@ export class ServerAuthHttpError extends Error {
 }
 
 export function getFirebaseServerTarget() {
+  const rawConfig = loadFirebaseAppletConfig();
   const customProjectId = process.env.VITE_FIREBASE_PROJECT_ID;
   const projectId = customProjectId || rawConfig.projectId;
   const isCustomProject = Boolean(customProjectId && customProjectId !== rawConfig.projectId);

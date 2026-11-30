@@ -2036,6 +2036,11 @@ async function parseApiJsonResponse<T>(res: Response): Promise<T> {
   try {
     return JSON.parse(rawText) as T;
   } catch {
+    console.error('[API] Resposta não-JSON do servidor:', {
+      status: res.status,
+      contentType: res.headers.get('content-type'),
+      preview: rawText.slice(0, 200),
+    });
     throw new Error(
       `O servidor retornou uma resposta inesperada (HTTP ${res.status}). Recarregue a página e tente novamente.`
     );

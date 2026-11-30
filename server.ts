@@ -80,17 +80,25 @@ async function startServer() {
 
   app.use(
     cors((req, callback) => {
-      const origin = req.header('origin');
-      const requestHost = req.header('x-forwarded-host') || req.header('host');
-      const requestProto = req.header('x-forwarded-proto') || req.protocol;
-      const allowed = isCorsOriginAllowed({
-        origin,
-        requestHost,
-        requestProto,
-        allowedOrigins,
-        isProd,
-      });
-      callback(null, { origin: allowed });
+      try {
+        const rawOrigin = req.headers['origin'];
+        const rawHost = req.headers['x-forwarded-host'] || req.headers['host'];
+        const rawProto = req.headers['x-forwarded-proto'];
+        const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+        const requestHost = Array.isArray(rawHost) ? rawHost[0] : rawHost;
+        const requestProto = (Array.isArray(rawProto) ? rawProto[0] : rawProto) || req.protocol;
+        const allowed = isCorsOriginAllowed({
+          origin,
+          requestHost,
+          requestProto,
+          allowedOrigins,
+          isProd,
+        });
+        callback(null, { origin: allowed });
+      } catch (err) {
+        console.error('[cors] Erro ao validar origem:', err);
+        callback(null, { origin: false });
+      }
     })
   );
 
@@ -284,6 +292,27 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) return next(err);
+      if (req.path.startsWith('/api')) {
+        const status =
+          typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : 500;
+        const erro =
+          err instanceof Error && err.message ? err.message : 'Erro interno no servidor.';
+        return res.status(status).json({ ok: false, erro });
+      }
+      return next(err);
+    }
+  );
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`Caderneta Digital rodando na porta ${port} (${isProd ? 'produção' : 'desenvolvimento'})`);
