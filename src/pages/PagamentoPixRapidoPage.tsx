@@ -1,12 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { ArrowLeft, Check, CheckCircle2, Copy, QrCode, Search } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Copy, Link2, QrCode, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { formatCentavos, formatWhatsAppDisplay, validarPagamento } from '../lib/businessRules';
-import { registrarPagamento } from '../lib/firestoreService';
+import {
+  formatCentavos,
+  formatWhatsAppDisplay,
+  validarPagamento,
+  type Lancamento,
+  type LinkConsulta,
+} from '../lib/businessRules';
+import {
+  gerarLinkConsulta,
+  observarLancamentosCliente,
+  observarLinksCliente,
+  registrarPagamento,
+  verificarConsultaPublicaDisponivel,
+} from '../lib/firestoreService';
 import { generateIdempotencyKey } from '../lib/offlineQueue';
-import { gerarPayloadPixEstatico } from '../lib/pix';
+import { gerarPayloadPixEstatico, normalizarChavePixParaPayload } from '../lib/pix';
+import { APP_PUBLIC_URL } from '../lib/qrUrl';
+
+const LOCAL_TOKEN_PREFIX = 'caderneta_link_token_';
 
 const VALORES_RAPIDOS_CENTAVOS = [500, 1000, 2000, 5000] as const;
 
@@ -28,12 +43,20 @@ export const PagamentoPixRapidoPage: React.FC = () => {
   const [busca, setBusca] = useState('');
   const [valorSelecionado, setValorSelecionado] = useState<number | null>(null);
   const [copiaColaCopiado, setCopiaColaCopiado] = useState(false);
+  const [linkCopiado, setLinkCopiado] = useState(false);
+  const [linksCliente, setLinksCliente] = useState<LinkConsulta[]>([]);
+  const [lancamentosCliente, setLancamentosCliente] = useState<Lancamento[]>([]);
+  const [tokenAtual, setTokenAtual] = useState<string | null>(null);
+  const [linkPublicoInvalido, setLinkPublicoInvalido] = useState(false);
+  const [gerandoLink, setGerandoLink] = useState(false);
+  const [erroLink, setErroLink] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmado, setConfirmado] = useState<PagamentoConfirmadoInfo | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey('pag'));
 
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cameraQrCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const podeConfirmarRecebimento =
     usuario?.perfil === 'dono' || usuario?.perfil === 'atendente';
@@ -54,7 +77,51 @@ export const PagamentoPixRapidoPage: React.FC = () => {
     [clientes, clienteId]
   );
 
-  const pixChave = comercio?.pixChave?.trim() || '';
+  useEffect(() => {
+    if (!comercio || !clienteSelecionado) {
+      setLinksCliente([]);
+      setLancamentosCliente([]);
+      return;
+    }
+    const unsubK = observarLinksCliente(comercio.id, clienteSelecionado.id, setLinksCliente);
+    const unsubL = observarLancamentosCliente(comercio.id, clienteSelecionado.id, setLancamentosCliente);
+    return () => {
+      unsubK();
+      unsubL();
+    };
+  }, [comercio, clienteSelecionado]);
+
+  const linkAtivo = useMemo(() => {
+    const agora = Date.now();
+    return linksCliente.find((l) => !l.revogado && l.expiraEm.getTime() > agora) || null;
+  }, [linksCliente]);
+
+  useEffect(() => {
+    let active = true;
+    setErroLink(null);
+    setLinkCopiado(false);
+    if (linkAtivo && typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem(`${LOCAL_TOKEN_PREFIX}${linkAtivo.tokenHash}`);
+      setTokenAtual(saved);
+      setLinkPublicoInvalido(false);
+      void verificarConsultaPublicaDisponivel(linkAtivo.tokenHash).then((disponivel) => {
+        if (active && !disponivel) {
+          setLinkPublicoInvalido(true);
+        }
+      });
+    } else {
+      setTokenAtual(null);
+      setLinkPublicoInvalido(false);
+    }
+    return () => {
+      active = false;
+    };
+  }, [linkAtivo]);
+
+  const consultaUrl =
+    tokenAtual && !linkPublicoInvalido ? `${APP_PUBLIC_URL}/s/${tokenAtual}` : '';
+
+  const pixChave = normalizarChavePixParaPayload(comercio?.pixChave || '');
   const pixRecebedor = comercio?.pixRecebedor?.trim() || comercio?.nome?.trim() || 'Comércio';
 
   const pixPayload = useMemo(() => {
@@ -69,7 +136,7 @@ export const PagamentoPixRapidoPage: React.FC = () => {
   useEffect(() => {
     if (!pixPayload || !qrCanvasRef.current) return;
     void QRCode.toCanvas(qrCanvasRef.current, pixPayload, {
-      width: 240,
+      width: 220,
       margin: 4,
       errorCorrectionLevel: 'M',
       color: {
@@ -78,6 +145,19 @@ export const PagamentoPixRapidoPage: React.FC = () => {
       },
     });
   }, [pixPayload]);
+
+  useEffect(() => {
+    if (!consultaUrl || !cameraQrCanvasRef.current) return;
+    void QRCode.toCanvas(cameraQrCanvasRef.current, consultaUrl, {
+      width: 220,
+      margin: 4,
+      errorCorrectionLevel: 'Q',
+      color: {
+        dark: '#000000',
+        light: '#FFFFFF',
+      },
+    });
+  }, [consultaUrl]);
 
   const validacaoValor = useMemo(() => {
     if (!clienteSelecionado || !valorSelecionado) return null;
@@ -99,6 +179,44 @@ export const PagamentoPixRapidoPage: React.FC = () => {
       setTimeout(() => setCopiaColaCopiado(false), 2500);
     } catch {
       setCopiaColaCopiado(false);
+    }
+  };
+
+  const handleCopiarLink = async () => {
+    if (!consultaUrl) return;
+    try {
+      await navigator.clipboard.writeText(consultaUrl);
+      setLinkCopiado(true);
+      setTimeout(() => setLinkCopiado(false), 2500);
+    } catch {
+      setLinkCopiado(false);
+    }
+  };
+
+  const handleGerarLinkCamera = async () => {
+    if (!comercio || !usuario || !clienteSelecionado) return;
+    setErroLink(null);
+    setGerandoLink(true);
+    try {
+      const { rawToken, tokenHash } = await gerarLinkConsulta({
+        comercioId: comercio.id,
+        comercioNome: comercio.nome,
+        pixChave: comercio.pixChave,
+        pixRecebedor: comercio.pixRecebedor,
+        comercioWhatsapp: comercio.whatsappContato,
+        cliente: clienteSelecionado,
+        lancamentos: lancamentosCliente,
+        uid: usuario.uid,
+      });
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(`${LOCAL_TOKEN_PREFIX}${tokenHash}`, rawToken);
+      }
+      setTokenAtual(rawToken);
+      setLinkPublicoInvalido(false);
+    } catch (err) {
+      setErroLink(err instanceof Error ? err.message : 'Não foi possível gerar o link do cliente.');
+    } finally {
+      setGerandoLink(false);
     }
   };
 
@@ -373,7 +491,66 @@ export const PagamentoPixRapidoPage: React.FC = () => {
                 <span className="text-xs text-slate-500 truncate">Recebedor: {pixRecebedor}</span>
               </div>
 
+              {/* QR para câmera do celular (abre a página pública com HTTPS) */}
+              <div className="flex flex-col items-center rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-5 space-y-3 text-center">
+                <div className="flex items-center gap-2 text-[#14211E]">
+                  <Link2 className="h-4 w-4 text-teal-700 shrink-0" />
+                  <span className="text-sm font-bold">QR Code para câmera do celular</span>
+                </div>
+                {consultaUrl ? (
+                  <>
+                    <div className="rounded-xl bg-white p-2 border border-[#ECECE7]">
+                      <canvas
+                        ref={cameraQrCanvasRef}
+                        aria-label={`QR Code do link de consulta para ${clienteSelecionado.nome}`}
+                        className="max-w-full h-auto block"
+                      />
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Aponte a câmera do celular para abrir a página de consulta do cliente e pagar via Pix.
+                    </p>
+                    <p className="w-full rounded-xl border border-[#E4E4DF] bg-white px-3 py-2 font-mono-nums text-xs text-slate-700 break-all">
+                      {consultaUrl}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCopiarLink}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
+                    >
+                      {linkCopiado ? (
+                        <Check className="h-4 w-4 text-teal-700" />
+                      ) : (
+                        <Copy className="h-4 w-4" />
+                      )}
+                      <span>{linkCopiado ? 'Link copiado' : 'Copiar link'}</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="w-full space-y-2.5">
+                    <p className="text-xs text-slate-600">
+                      Gere o link público deste cliente para mostrar o QR Code legível pela câmera do celular.
+                    </p>
+                    {erroLink && (
+                      <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-800">{erroLink}</p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={gerandoLink}
+                      onClick={() => void handleGerarLinkCamera()}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-teal-700 bg-white px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                    >
+                      <Link2 className="h-4 w-4" />
+                      <span>{gerandoLink ? 'Gerando link...' : 'Gerar QR do link para câmera'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* QR Code Pix (para leitura DENTRO do app do banco) */}
               <div className="flex flex-col items-center rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-5 space-y-4">
+                <p className="text-sm font-bold text-[#14211E]">
+                  QR Code Pix ({formatCentavos(valorSelecionado)})
+                </p>
                 <div className="rounded-xl bg-white p-2 border border-[#ECECE7]">
                   <canvas
                     ref={qrCanvasRef}
@@ -381,6 +558,9 @@ export const PagamentoPixRapidoPage: React.FC = () => {
                     className="max-w-full h-auto block"
                   />
                 </div>
+                <p className="text-xs text-slate-600 text-center max-w-xs">
+                  Abra o app do seu banco e use Pix Copia e Cola, ou escaneie este QR dentro do app do banco.
+                </p>
 
                 <div className="w-full space-y-2">
                   <p className="text-xs font-medium text-slate-500 text-center">Pix Copia e Cola</p>
@@ -397,7 +577,7 @@ export const PagamentoPixRapidoPage: React.FC = () => {
                     ) : (
                       <Copy className="h-4 w-4" />
                     )}
-                    <span>{copiaColaCopiado ? 'Código Pix copiado!' : 'Copiar código Pix'}</span>
+                    <span>{copiaColaCopiado ? 'Código Pix copiado!' : 'Copiar Pix'}</span>
                   </button>
                 </div>
               </div>

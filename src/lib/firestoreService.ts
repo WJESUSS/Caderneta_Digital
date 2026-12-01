@@ -49,7 +49,7 @@ import {
   type TipoSolicitacaoTitular,
   type Usuario,
 } from './businessRules';
-import { validarChavePix } from './pix';
+import { normalizarChavePixParaPayload, validarChavePix } from './pix';
 import {
   decryptPublicPayload,
   encryptPublicPayload,
@@ -917,6 +917,7 @@ export async function editarCliente(params: {
           comercioNome: comSnap.exists() ? String(comSnap.data().nome ?? 'Comércio') : 'Comércio',
           pixChave: comSnap.exists() ? String(comSnap.data().pixChave ?? '') : '',
           pixRecebedor: comSnap.exists() ? String(comSnap.data().pixRecebedor ?? '') : '',
+          pixCidade: comSnap.exists() ? String(comSnap.data().pixCidade ?? '') : '',
           comercioWhatsapp: comSnap.exists() ? String(comSnap.data().whatsappContato ?? '') : '',
           clienteId: params.clienteId,
           clienteNome: String(cd.nome),
@@ -1315,6 +1316,7 @@ async function sincronizarConsultasPublicasCliente(params: {
   comercioNome: string;
   pixChave?: string;
   pixRecebedor?: string;
+  pixCidade?: string;
   comercioWhatsapp?: string;
   clienteId: string;
   clienteNome: string;
@@ -1361,20 +1363,25 @@ async function sincronizarConsultasPublicasCliente(params: {
 
   let pixChave = params.pixChave;
   let pixRecebedor = params.pixRecebedor;
+  let pixCidade = params.pixCidade;
   let comercioWhatsapp = params.comercioWhatsapp;
   if (pixChave === undefined || pixRecebedor === undefined || comercioWhatsapp === undefined) {
     const comSnap = await getDoc(doc(db, 'comercios', params.comercioId));
     if (comSnap.exists()) {
       const cd = comSnap.data();
-      pixChave = String(cd.pixChave ?? '');
-      pixRecebedor = String(cd.pixRecebedor ?? '');
-      comercioWhatsapp = String(cd.whatsappContato ?? '');
+      if (pixChave === undefined) pixChave = String(cd.pixChave ?? '');
+      if (pixRecebedor === undefined) pixRecebedor = String(cd.pixRecebedor ?? '');
+      if (pixCidade === undefined) pixCidade = String(cd.pixCidade ?? '');
+      if (comercioWhatsapp === undefined) comercioWhatsapp = String(cd.whatsappContato ?? '');
     }
   }
 
   const primeiroNome = params.clienteNome.trim().split(/\s+/)[0] || 'Cliente';
   const comercioNomeRaw = params.comercioNome.trim().slice(0, 80);
   const comercioNomeSeguro = comercioNomeRaw.length >= 2 ? comercioNomeRaw : 'Comércio';
+  const pixChaveNorm = normalizarChavePixParaPayload(pixChave || '');
+  const pixRecebedorLimpo = (pixRecebedor || '').trim() || comercioNomeSeguro;
+  const pixCidadeLimpa = (pixCidade || '').trim().slice(0, 15) || 'SALVADOR';
   const ordenados = params.rawLancamentosDocs
     .slice()
     .sort((a, b) => b.criadoEmMs - a.criadoEmMs);
@@ -1395,8 +1402,9 @@ async function sincronizarConsultasPublicasCliente(params: {
       ...(limiteDisponivelVal !== undefined ? { limiteDisponivel: limiteDisponivelVal } : {}),
       proximoVencimento: params.proximoVencimento,
       atualizadoEmIso: new Date().toISOString(),
-      pixChave: pixChave || '',
-      pixRecebedor: pixRecebedor || comercioNomeSeguro,
+      pixChave: pixChaveNorm,
+      pixRecebedor: pixRecebedorLimpo,
+      pixCidade: pixCidadeLimpa,
       comercioWhatsapp: comercioWhatsapp || '',
       lancamentos: ordenados.slice(0, limiteItens).map((l) => ({
         id: l.id,
@@ -2855,6 +2863,7 @@ export async function ajustarLimiteCliente(params: {
         comercioNome: comSnap.exists() ? String(comSnap.data().nome ?? 'Comércio') : 'Comércio',
         pixChave: comSnap.exists() ? String(comSnap.data().pixChave ?? '') : '',
         pixRecebedor: comSnap.exists() ? String(comSnap.data().pixRecebedor ?? '') : '',
+        pixCidade: comSnap.exists() ? String(comSnap.data().pixCidade ?? '') : '',
         comercioWhatsapp: comSnap.exists() ? String(comSnap.data().whatsappContato ?? '') : '',
         clienteId: params.clienteId,
         clienteNome: String(cd.nome),
@@ -3032,6 +3041,7 @@ export async function gerarLinkConsulta(params: {
   comercioNome: string;
   pixChave?: string;
   pixRecebedor?: string;
+  pixCidade?: string;
   comercioWhatsapp?: string;
   cliente: Cliente;
   lancamentos: Lancamento[];
@@ -3048,6 +3058,7 @@ export async function gerarLinkConsulta(params: {
 
   let pixChave = params.pixChave;
   let pixRecebedor = params.pixRecebedor;
+  let pixCidade = params.pixCidade;
   let comercioWhatsapp = params.comercioWhatsapp;
   let comercioNomeBase = params.comercioNome;
   if (pixChave === undefined || pixRecebedor === undefined || comercioWhatsapp === undefined || !comercioNomeBase.trim()) {
@@ -3058,6 +3069,7 @@ export async function gerarLinkConsulta(params: {
         if (!comercioNomeBase.trim()) comercioNomeBase = String(cd.nome ?? '');
         if (pixChave === undefined) pixChave = String(cd.pixChave ?? '');
         if (pixRecebedor === undefined) pixRecebedor = String(cd.pixRecebedor ?? '');
+        if (pixCidade === undefined) pixCidade = String(cd.pixCidade ?? '');
         if (comercioWhatsapp === undefined) comercioWhatsapp = String(cd.whatsappContato ?? '');
       }
     } catch (err) {
@@ -3067,6 +3079,9 @@ export async function gerarLinkConsulta(params: {
 
   const comercioNomeLimpo = comercioNomeBase.trim().slice(0, 80);
   const comercioNomeSeguro = comercioNomeLimpo.length >= 2 ? comercioNomeLimpo : 'Comércio';
+  const pixChaveNorm = normalizarChavePixParaPayload(pixChave || '');
+  const pixRecebedorLimpo = (pixRecebedor || '').trim() || comercioNomeSeguro;
+  const pixCidadeLimpa = (pixCidade || '').trim().slice(0, 15) || 'SALVADOR';
 
   const baseCalc: LancamentoCalcInput[] = params.lancamentos.map((l) => ({
     id: l.id,
@@ -3097,8 +3112,9 @@ export async function gerarLinkConsulta(params: {
       limiteDisponivel: limiteDisponivelVal,
       proximoVencimento: calc.proximoVencimento,
       atualizadoEmIso: new Date().toISOString(),
-      pixChave: pixChave || '',
-      pixRecebedor: pixRecebedor || comercioNomeSeguro,
+      pixChave: pixChaveNorm,
+      pixRecebedor: pixRecebedorLimpo,
+      pixCidade: pixCidadeLimpa,
       comercioWhatsapp: comercioWhatsapp || '',
       lancamentos: lancamentosOrdenados.slice(0, limiteItens).map((l) => ({
         id: l.id,

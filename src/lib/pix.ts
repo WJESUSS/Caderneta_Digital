@@ -226,6 +226,22 @@ function sanitizePixField(text: string, maxLen: number, fallback: string): strin
   return normalized || fallback;
 }
 
+export function normalizarChavePixParaPayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const valid = validarChavePix(trimmed);
+  if (valid.valida && valid.chaveNormalizada) {
+    return valid.chaveNormalizada;
+  }
+  if (trimmed.includes('@')) {
+    return trimmed.replace(/\s+/g, '').toLowerCase();
+  }
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  return trimmed.replace(/\s+/g, '');
+}
+
 export interface PixStaticPayloadParams {
   chavePix: string;
   nomeRecebedor: string;
@@ -239,8 +255,8 @@ export interface PixStaticPayloadParams {
  * Nunca dispara cobrança ou baixa automática — gera apenas o código para leitura no app do banco.
  */
 export function gerarPayloadPixEstatico(params: PixStaticPayloadParams): string {
-  const valid = validarChavePix(params.chavePix);
-  const chave = valid.valida && valid.chaveNormalizada ? valid.chaveNormalizada : params.chavePix.trim();
+  const chave = normalizarChavePixParaPayload(params.chavePix);
+  if (!chave) return '';
   const nome = sanitizePixField(params.nomeRecebedor, 25, 'COMERCIO');
   const cidade = sanitizePixField(params.cidade || 'SALVADOR', 15, 'SALVADOR');
   const txidClean = (params.txid || '***').replace(/[^A-Za-z0-9*]/g, '').slice(0, 25) || '***';

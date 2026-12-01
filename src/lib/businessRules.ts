@@ -178,6 +178,7 @@ export interface ResumoPublicoCliente {
   lancamentos: LancamentoResumoPublico[];
   pixChave?: string;
   pixRecebedor?: string;
+  pixCidade?: string;
   comercioWhatsapp?: string;
 }
 

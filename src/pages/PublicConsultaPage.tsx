@@ -96,6 +96,7 @@ export const PublicConsultaPage: React.FC = () => {
     return gerarPayloadPixEstatico({
       chavePix: resumo.pixChave,
       nomeRecebedor: resumo.pixRecebedor || resumo.comercioNome,
+      cidade: resumo.pixCidade,
       valorCentavos: valorPixCentavos,
     });
   }, [resumo, valorPixCentavos]);
@@ -363,26 +364,42 @@ export const PublicConsultaPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex flex-col items-center rounded-xl border border-[#ECECE7] bg-white p-4">
-                  <canvas
-                    ref={pixCanvasRef}
-                    aria-label="QR Code Pix estático"
-                    className="max-w-full h-auto block"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCopiarCopiaCola}
-                    className="mt-3 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
-                  >
-                    {copiaColaCopiado ? (
-                      <Check className="h-4 w-4 text-teal-700" />
-                    ) : (
-                      <Copy className="h-4 w-4" />
-                    )}
-                    <span>
-                      {copiaColaCopiado ? 'Código Pix copiado' : 'Copiar Pix Copia e Cola'}
-                    </span>
-                  </button>
+                <div className="flex flex-col items-center rounded-xl border border-[#ECECE7] bg-white p-4 text-center">
+                  <p className="text-sm font-semibold text-[#14211E] mb-2">
+                    {valorPixCentavos
+                      ? `Valor do Pix: ${formatCentavos(valorPixCentavos)}`
+                      : 'Valor do Pix: livre (digite no app do banco)'}
+                  </p>
+                  {pixPayload ? (
+                    <>
+                      <canvas
+                        ref={pixCanvasRef}
+                        aria-label="QR Code Pix estático"
+                        className="max-w-full h-auto block"
+                      />
+                      <p className="mt-3 text-xs text-slate-600 max-w-xs">
+                        Abra o app do seu banco e use Pix Copia e Cola, ou escaneie este QR dentro do app do banco.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleCopiarCopiaCola}
+                        className="mt-3 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#D4D4CE] bg-white px-4 py-2 text-sm font-semibold text-[#14211E] hover:bg-slate-50"
+                      >
+                        {copiaColaCopiado ? (
+                          <Check className="h-4 w-4 text-teal-700" />
+                        ) : (
+                          <Copy className="h-4 w-4" />
+                        )}
+                        <span>
+                          {copiaColaCopiado ? 'Código Pix copiado' : 'Copiar Pix'}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <p className="py-4 text-sm text-amber-800">
+                      Chave Pix indisponível para gerar código.
+                    </p>
+                  )}
                 </div>
 
                 <p className="text-sm text-slate-600 text-center">

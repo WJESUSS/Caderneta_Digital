@@ -17,7 +17,12 @@ import {
   validarPagamento,
   type LancamentoCalcInput,
 } from './businessRules';
-import { crc16CCITT, gerarPayloadPixEstatico, validarChavePix } from './pix';
+import {
+  crc16CCITT,
+  gerarPayloadPixEstatico,
+  normalizarChavePixParaPayload,
+  validarChavePix,
+} from './pix';
 import { checkPublicUrlSafety, resolveAppPublicUrl } from './qrUrl';
 
 describe('RN04 e RN05 - Limite de crédito e exceção', () => {
@@ -232,6 +237,20 @@ describe('Tarefa 1 - Validação de Chave Pix e BR Code EMV com CRC16', () => {
     const bodyComValor = comValor.slice(0, -4);
     const crcComValor = comValor.slice(-4);
     expect(crc16CCITT(bodyComValor)).toBe(crcComValor);
+
+    expect(normalizarChavePixParaPayload('(71) 99999-8888')).toBe('+5571999998888');
+    expect(normalizarChavePixParaPayload('11.222.333/0001-81')).toBe('11222333000181');
+    const comTelMascara = gerarPayloadPixEstatico({
+      chavePix: '(71) 99999-8888',
+      nomeRecebedor: 'Mercadinho São José',
+      cidade: 'Feira de Santana',
+      valorCentavos: 1000,
+    });
+    expect(comTelMascara).toContain('+5571999998888');
+    expect(comTelMascara).toContain('540510.00');
+    expect(comTelMascara).toContain('5802BR');
+    expect(comTelMascara).toContain('6015FEIRA DE SANTAN');
+    expect(comTelMascara).toContain('62070503***');
   });
 });
 

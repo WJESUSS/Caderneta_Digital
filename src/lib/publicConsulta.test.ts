@@ -308,6 +308,9 @@ describe('Fluxo completo de link público de consulta (/s/:token)', () => {
       expect(resp.resumo.primeiroNome).toBe('Maria');
       expect(resp.resumo.saldoDevedor).toBe(12000);
       expect(resp.resumo.limiteDisponivel).toBe(38000);
+      expect(resp.resumo.pixChave).toBe('+5571988880000');
+      expect(resp.resumo.pixRecebedor).toBe('Mercadinho Central');
+      expect(resp.resumo.pixCidade).toBe('SALVADOR');
       expect(resp.resumo.atualizadoEmIso).toBeTruthy();
       expect(resp.resumo.lancamentos).toHaveLength(1);
     }
